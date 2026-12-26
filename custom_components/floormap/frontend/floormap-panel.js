@@ -1,6 +1,6 @@
 import {
   actionFor, anyOverlap, clamp, clampRect, darkFilter, defaultSquare, domainOf,
-  isOn, pointInRect, rectFromPoints, resizeCorner, toggleService, zoomTransform,
+  gridPlace, isOn, pointInRect, rectFromPoints, resizeCorner, toggleService, zoomTransform,
 } from "./geometry.js";
 
 const UPLOAD = "/api/floormap/upload";
@@ -61,6 +61,35 @@ button.btn:disabled{opacity:.5;cursor:default}
 .ghost{position:fixed;z-index:100;pointer-events:none;transform:translate(-50%,-50%);padding:6px 10px;border-radius:16px;background:var(--primary-color);color:#fff;font-size:13px}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--error-color,#db4437);color:#fff;padding:10px 16px;border-radius:8px;z-index:200}
 .x{position:absolute;top:-8px;right:-8px;width:18px;height:18px;border-radius:50%;background:var(--error-color,#db4437);color:#fff;font-size:12px;line-height:18px;text-align:center;cursor:pointer}
+
+.stepper{display:flex;align-items:center;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:8px;border:none;background:none;color:var(--secondary-text-color);font-size:14px;padding:6px 10px;border-radius:20px;cursor:pointer}
+.step .num{width:24px;height:24px;border-radius:50%;background:var(--secondary-background-color);display:flex;align-items:center;justify-content:center;font-size:13px}
+.step.active{color:var(--primary-text-color);font-weight:600}.step.active .num{background:var(--primary-color);color:#fff}
+.step.done .num{background:var(--success-color,#4caf50);color:#fff}.step:disabled{opacity:.4;cursor:default}
+.sep{width:24px;height:1px;background:var(--divider-color)}
+.editor.one{grid-template-columns:1fr}
+.navrow{display:flex;gap:8px;margin-top:16px}
+.banner{background:var(--secondary-background-color);padding:10px 14px;border-radius:10px;margin-bottom:10px;font-size:14px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:320px;border:3px dashed var(--divider-color);border-radius:16px;cursor:pointer;text-align:center;padding:24px;background:var(--card-background-color)}
+.drop.over,.drop:hover{border-color:var(--primary-color)}.drop .big{font-size:22px;font-weight:500}
+.seg{display:flex;border:1px solid var(--divider-color);border-radius:8px;overflow:hidden}
+.seg button{flex:1;padding:8px;border:none;background:none;color:var(--primary-text-color);cursor:pointer}
+.seg button.on{background:var(--primary-color);color:#fff}
+.chip.armed{background:var(--primary-color);color:#fff}
+.tray.tall{max-height:42vh;overflow:auto}
+.roomrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:14px}
+.roomrow.sel,.roomrow:hover{background:var(--secondary-background-color)}
+.dot{width:10px;height:10px;border-radius:50%}.dot.ok{background:var(--success-color,#4caf50)}.dot.warn{background:var(--warning-color,#ff9800)}
+button.icon.sm{background:none;border:none;color:var(--secondary-text-color);cursor:pointer}
+button.link,label.link{background:none;border:none;color:var(--primary-color);cursor:pointer;font-size:13px;padding:0}
+.pop{position:absolute;z-index:20;width:250px;background:var(--card-background-color);border-radius:12px;padding:12px;box-shadow:0 4px 20px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:8px;font-size:13px;cursor:default}
+.pop select,.pop input,.side input[type=text],.side input[type=file]{width:100%}
+.rect.dim{opacity:.55}
+details summary{cursor:pointer;font-size:13px;color:var(--primary-color)}
+.mainCol{min-width:0}
+.side{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 130px);overflow:auto}
+@media(max-width:900px){.side{position:fixed;left:0;right:0;bottom:0;top:auto;max-height:40vh;background:var(--primary-background-color);padding:8px 12px;box-shadow:0 -2px 12px rgba(0,0,0,.4);z-index:30}.page{padding-bottom:42vh}}
 `;
 
 class FloormapPanel extends HTMLElement {
@@ -181,15 +210,17 @@ class FloormapPanel extends HTMLElement {
         </div></div>`).join("");
     return this._frame("Floormap", `<button class="btn secondary" data-act="new">+ New map</button>`,
       `<div class="page">${cards ? `<div class="cards">${cards}</div>` :
-        `<div class="card"><h3>No maps yet</h3><div class="muted">Create your first map: upload a floor plan, draw your rooms, and place your devices.</div></div>`}</div>`);
+        `<div class="card"><h3>Let's make your first map</h3><ol class="muted" style="margin:8px 0 0 18px;padding:0;line-height:1.7"><li><strong>Upload</strong> a picture of your floor plan.</li><li><strong>Outline</strong> each room: drag a box, then pick its Home Assistant area (or create one).</li><li><strong>Place devices</strong>: drag them from the list, or let Floormap spread them out for you.</li><li><strong>Save</strong>: the map appears in your sidebar.</li></ol><div class="muted" style="margin-top:8px">Press “New map” to begin. It takes a couple of minutes.</div></div>`}</div>`);
   }
 
   // ---------- viewer ----------
   async _viewHtml() {
     const m = this._map;
-    const useDarkImg = this._dark && m.dark_image;
-    const url = await this._imageUrl(useDarkImg ? m.dark_image : m.image);
-    const filter = this._dark && !m.dark_image ? `filter:${darkFilter(m.dark_tune)};` : "";
+    const theme = m.image_theme || "light";
+    const alt = m.alt_image || m.dark_image;
+    const matches = theme === (this._dark ? "dark" : "light");
+    const url = await this._imageUrl(matches || !alt ? m.image : alt);
+    const filter = !matches && !alt ? `filter:${darkFilter(m.dark_tune)};` : "";
     const regions = m.regions.map((r) => `
       <div class="region" data-region="${esc(r.id)}" style="left:${r.rect.x}%;top:${r.rect.y}%;width:${r.rect.w}%;height:${r.rect.h}%">
         <span class="lbl">${esc(r.label)}</span></div>`).join("");
@@ -372,16 +403,20 @@ class FloormapPanel extends HTMLElement {
     }
   }
 
-  // ---------- editor ----------
+  // ---------- editor (guided wizard) ----------
   async _startEdit(map) {
     this._areas = await this._hass.callWS({ type: "floormap/list_areas" });
     this._areaDevices = {};
     this._draft = map || {
-      name: "", image: null, dark_image: null, dark_tune: 50, aspect: 1,
+      name: "My home", image: null, image_theme: "light", alt_image: null, dark_tune: 50, aspect: 1,
       sidebar: { show: true, title: "", icon: "mdi:floor-plan" }, regions: [], devices: [],
     };
+    if (this._draft.dark_image && !this._draft.alt_image) this._draft.alt_image = this._draft.dark_image;
+    this._draft.image_theme = this._draft.image_theme || "light";
     this._isNew = !map;
-    this._sel = null;
+    this._sel = null; this._pop = null; this._armedArea = null; this._armedDev = null;
+    this._prev = "light";
+    this._step = map ? 2 : 1;
     this._mode = "edit";
     this._render();
   }
@@ -396,70 +431,190 @@ class FloormapPanel extends HTMLElement {
     this._mode = "view"; this._render();
   }
 
+  _areaName(id) { return this._areas.find((a) => a.area_id === id)?.name || ""; }
+  _freeAreas(exceptRegion) {
+    const used = new Set(this._draft.regions.filter((r) => r.id !== exceptRegion).map((r) => r.area_id).filter(Boolean));
+    return this._areas.filter((a) => !used.has(a.area_id));
+  }
+  _canGo(n) {
+    const d = this._draft;
+    if (n === 1) return true;
+    if (!d.image) return false;
+    if (n === 2) return true;
+    return d.regions.length > 0;
+  }
+
+  _stepperHtml() {
+    const names = ["Floor plan", "Rooms", "Devices", "Finish"];
+    return `<div class="stepper">${names.map((t, i) => {
+      const n = i + 1;
+      const cls = n === this._step ? "active" : n < this._step ? "done" : "";
+      return `<button class="step ${cls}" data-act="goto" data-n="${n}" ${this._canGo(n) ? "" : "disabled"}><span class="num">${n < this._step ? "✓" : n}</span>${t}</button>`;
+    }).join('<span class="sep"></span>')}</div>`;
+  }
+
+  // The picture shown in the editor. In step 1 the user can flip between light/dark preview.
+  _editorImage() {
+    const d = this._draft;
+    const theme = this._step === 1 ? this._prev : d.image_theme;
+    if (theme === d.image_theme) return { name: d.image, filter: "" };
+    if (d.alt_image) return { name: d.alt_image, filter: "" };
+    return { name: d.image, filter: `filter:${darkFilter(d.dark_tune)};` };
+  }
+
   async _editHtml() {
     const d = this._draft;
-    const url = await this._imageUrl(d.image);
-    const filter = "";
-    const sel = d.regions.find((r) => r.id === this._sel);
-    const used = new Set(d.regions.filter((r) => r.id !== this._sel).map((r) => r.area_id).filter(Boolean));
-    const areaOpts = this._areas.filter((a) => !used.has(a.area_id))
-      .map((a) => `<option value="${esc(a.area_id)}" ${sel?.area_id === a.area_id ? "selected" : ""}>${esc(a.name)}</option>`).join("");
-    let regionPanel = `<div class="card"><div class="muted">${d.image ? "Click and drag (or touch and drag) on the plan to draw a room. Tap a room to select it." : "Upload a floor plan image to begin."}</div></div>`;
-    if (sel) {
-      const placed = new Set(d.devices.map((x) => x.entity_id));
-      const avail = (this._areaDevices[sel.area_id] || []).filter((x) => !placed.has(x.entity_id));
-      regionPanel = `<div class="card">
-        <strong>Room</strong>
-        <label>Home Assistant area
-          <select id="areaSel"><option value="">— choose an area —</option>${areaOpts}</select></label>
-        <div class="row"><input type="text" id="newArea" placeholder="New area name"><button class="btn secondary" data-act="addarea">Add area</button></div>
-        <label>Label<input type="text" id="regLabel" value="${esc(sel.label)}"></label>
-        <div class="row"><button class="btn danger" data-act="delregion">Delete room</button></div></div>
-        <div class="card"><strong>Devices in this room</strong>
-          ${sel.area_id ? (avail.length ? `<div class="muted">Drag onto the plan inside the room:</div><div class="tray">${avail.map((x) => `<span class="chip" data-eid="${esc(x.entity_id)}">${esc(x.name)}</span>`).join("")}</div>` : `<div class="muted">All devices of this area are placed (or it has none).</div>`) : `<div class="muted">Choose an area to see its devices.</div>`}
-        </div>`;
+    const shown = this._editorImage();
+    const url = d.image ? await this._imageUrl(shown.name) : "";
+    const canvas = d.image ? `<div class="stage canvas" id="canvas" style="aspect-ratio:${d.aspect}">
+        <img alt="Floor plan" src="${url}" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;${shown.filter}">
+        <div id="layer"></div></div>` : "";
+    let main = "", side = "";
+    if (this._step === 1) ({ main, side } = this._step1(canvas));
+    else if (this._step === 2) ({ main, side } = this._step2(canvas));
+    else if (this._step === 3) ({ main, side } = this._step3(canvas));
+    else ({ main, side } = this._step4());
+    const last = this._step === 4;
+    const next = last ? `<button class="btn" data-act="save">Save map</button>`
+      : `<button class="btn" data-act="next" ${this._canGo(this._step + 1) ? "" : "disabled"}>Next →</button>`;
+    const back = this._step > 1 ? `<button class="btn secondary" data-act="prev">← Back</button>` : "";
+    return this._frame(this._isNew ? "New floor map" : "Edit floor map",
+      `<button class="btn secondary" data-act="cancel">Cancel</button>`,
+      `<div class="page">${this._stepperHtml()}
+        <div class="editor ${side ? "" : "one"}"><div class="mainCol">${main}</div>${side ? `<div class="side">${side}</div>` : ""}</div>
+        <div class="navrow">${back}<span style="flex:1"></span>${next}</div></div>`);
+  }
+
+  _step1(canvas) {
+    const d = this._draft;
+    if (!d.image) {
+      return { main: `<label class="drop" id="drop"><input type="file" id="fileMain" hidden accept="image/png,image/jpeg,image/webp,image/gif">
+        <div class="big">Upload your floor plan</div>
+        <div class="muted">Drag an image here, or click to choose a file (PNG, JPG, WebP)</div></label>
+        <div class="muted" style="margin-top:12px">Any picture of your layout works: a builder's plan, a sketch, a screenshot.</div>`, side: "" };
     }
-    const actions = `<button class="btn secondary" data-act="cancel">Cancel</button>
-      <button class="btn" data-act="save">Save</button>`;
-    return this._frame(this._isNew ? "New floor map" : "Edit floor map", actions, `<div class="page"><div class="editor">
-      <div><div class="stage canvas" id="canvas" style="aspect-ratio:${d.aspect}">
-        ${url ? `<img alt="Floor plan" src="${url}" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;${filter}">` : ""}
-        <div id="layer"></div></div></div>
-      <div class="side">
-        <div class="card">
-          <label>Name<input type="text" id="mapName" value="${esc(d.name)}"></label>
-          <div class="row"><label style="flex:1">Floor plan image<input type="file" id="fileLight" accept="image/png,image/jpeg,image/webp,image/gif"></label></div>
-          <div class="row"><label style="flex:1">Custom dark image (optional)<input type="file" id="fileDark" accept="image/png,image/jpeg,image/webp,image/gif"></label></div>
-          ${d.dark_image ? `<button class="btn secondary" data-act="cleardark">Use generated dark mode</button>` : `<label>Generated dark tuning<input type="range" id="tune" min="0" max="100" value="${d.dark_tune}"></label>`}
-          <label class="row" style="flex-direction:row"><input type="checkbox" id="sbShow" ${d.sidebar.show ? "checked" : ""}> Show in sidebar</label>
-          <label>Sidebar title<input type="text" id="sbTitle" value="${esc(d.sidebar.title)}" placeholder="${esc(d.name)}"></label>
-        </div>${regionPanel}</div></div></div>`);
+    const genTheme = d.image_theme === "light" ? "dark" : "light";
+    const prevGenerated = this._prev !== d.image_theme && !d.alt_image;
+    return {
+      main: canvas,
+      side: `<div class="card"><strong>Does it look right?</strong>
+        <div class="muted">Home Assistant switches between light and dark themes. Check how your plan looks in each.</div>
+        <div class="seg"><button data-act="prev-theme" data-t="light" class="${this._prev === "light" ? "on" : ""}">☀ Light theme</button><button data-act="prev-theme" data-t="dark" class="${this._prev === "dark" ? "on" : ""}">☾ Dark theme</button></div>
+        ${prevGenerated ? `<label>Adjust brightness of the ${genTheme} version<input type="range" id="tune" min="0" max="100" value="${d.dark_tune}"></label>` : ""}
+        <div class="muted">Your image is a:</div>
+        <div class="seg"><button data-act="imgtheme" data-t="light" class="${d.image_theme === "light" ? "on" : ""}">Light plan</button><button data-act="imgtheme" data-t="dark" class="${d.image_theme === "dark" ? "on" : ""}">Dark plan</button></div>
+        <details ${d.alt_image ? "open" : ""}><summary>Not happy with the ${genTheme} version? Use your own</summary>
+          <div class="muted" style="margin:6px 0">Upload a separate ${genTheme}-theme image (optional).</div>
+          <input type="file" id="fileAlt" accept="image/png,image/jpeg,image/webp,image/gif">
+          ${d.alt_image ? `<button class="btn secondary" data-act="clearalt">Remove my ${genTheme} image</button>` : ""}
+        </details></div>
+        <div class="card"><label>Name<input type="text" id="mapName" value="${esc(d.name)}"></label>
+          <label class="link">Replace floor plan image<input type="file" id="fileMain" accept="image/png,image/jpeg,image/webp,image/gif"></label></div>`,
+    };
+  }
+
+  _step2(canvas) {
+    const d = this._draft;
+    const free = this._freeAreas();
+    const armed = this._armedArea ? this._areaName(this._armedArea) : "";
+    const chips = free.length
+      ? free.map((a) => `<span class="chip ${a.area_id === this._armedArea ? "armed" : ""}" data-act="armarea" data-id="${esc(a.area_id)}" style="cursor:pointer">${esc(a.name)}</span>`).join("")
+      : `<span class="muted">Every Home Assistant area is on the map.</span>`;
+    const rooms = d.regions.map((r) => `<div class="roomrow ${r.id === this._sel ? "sel" : ""}" data-act="selroom" data-id="${esc(r.id)}">
+        <span class="dot ${r.area_id ? "ok" : "warn"}"></span><span style="flex:1">${esc(r.label || "Unnamed room")}<span class="muted"> ${r.area_id ? "· " + esc(this._areaName(r.area_id)) : "· no area yet"}</span></span>
+        <button class="icon sm" title="Delete room" data-act="delroom" data-id="${esc(r.id)}">✕</button></div>`).join("");
+    return {
+      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square, then drag its corners.</span></div>`}${canvas}`,
+      side: `<div class="card"><strong>1. Outline each room</strong>
+          <div class="muted">Drag a box around a room. Rooms can't overlap. Pick which Home Assistant area it is right after you draw it.</div></div>
+        <div class="card"><strong>Or start from an area</strong><div class="muted">Tap one, then draw its room:</div><div class="tray">${chips}</div>
+          <div class="row"><input type="text" id="newAreaTop" placeholder="Create a new area…"><button class="btn secondary" data-act="newareatop">Create</button></div></div>
+        <div class="card"><strong>Rooms (${d.regions.length})</strong>${rooms || `<div class="muted">None yet.</div>`}</div>`,
+    };
+  }
+
+  _step3(canvas) {
+    const d = this._draft;
+    const reg = d.regions.find((r) => r.id === this._sel);
+    const tabs = d.regions.map((r) => `<span class="chip tab ${r.id === this._sel ? "armed" : ""}" data-act="selroom" data-id="${esc(r.id)}" style="cursor:pointer">${esc(r.label || "Unnamed")}</span>`).join("");
+    let body = `<div class="muted">Pick a room above (or click one on the plan).</div>`;
+    let banner = `<div class="banner">Choose a room, then put its devices where they really are.</div>`;
+    if (reg) {
+      const all = this._areaDevices[reg.area_id] || [];
+      const placed = new Set(d.devices.map((x) => x.entity_id));
+      const avail = all.filter((x) => !placed.has(x.entity_id));
+      const done = all.length - avail.length;
+      banner = `<div class="banner"><strong>${esc(reg.label || "Room")}</strong>: ${this._armedDev ? `now tap inside the room on the plan to place <strong>${esc(this._name(this._armedDev))}</strong>.` : "drag a device from the list onto the room, or tap a device and then tap the plan."}</div>`;
+      body = !reg.area_id ? `<div class="muted">This room has no area yet, so it has no devices. Go back to “Rooms” and pick one.</div>`
+        : `<div class="muted">${done} of ${all.length} placed</div>
+          ${avail.length ? `<div class="tray tall">${avail.map((x) => `<span class="chip ${x.entity_id === this._armedDev ? "armed" : ""}" data-eid="${esc(x.entity_id)}">${esc(x.name)}</span>`).join("")}</div>
+            <div class="row"><button class="btn secondary" data-act="autoplace">Spread these out for me</button></div>` : `<div class="muted">${all.length ? "All devices in this room are placed. 🎉" : "This area has no devices assigned in Home Assistant."}</div>`}`;
+    }
+    const anyAuto = d.regions.some((r) => r.area_id);
+    return {
+      main: banner + canvas,
+      side: `<div class="card"><strong>Rooms</strong><div class="tray">${tabs}</div></div>
+        <div class="card"><strong>Devices</strong>${body}</div>
+        ${anyAuto ? `<div class="card"><button class="btn secondary" data-act="autoplaceall">Spread out every room's devices</button><div class="muted" style="margin-top:6px">A quick starting point: nudge the odd ones into place afterwards.</div></div>` : ""}`,
+    };
+  }
+
+  _step4() {
+    const d = this._draft;
+    const unassigned = d.regions.filter((r) => !r.area_id).length;
+    return {
+      main: `<div class="card" style="max-width:640px;margin:0 auto">
+        <h3 style="margin:0">Almost done</h3>
+        <div class="muted">${d.regions.length} room${d.regions.length === 1 ? "" : "s"}, ${d.devices.length} device${d.devices.length === 1 ? "" : "s"} placed.${unassigned ? ` <strong>${unassigned} room${unassigned === 1 ? " has" : "s have"} no area.</strong>` : ""}</div>
+        <label>Map name<input type="text" id="mapName" value="${esc(d.name)}"></label>
+        <label class="row" style="flex-direction:row"><input type="checkbox" id="sbShow" ${d.sidebar.show ? "checked" : ""}> Show in the sidebar</label>
+        <label>Sidebar title<input type="text" id="sbTitle" value="${esc(d.sidebar.title)}" placeholder="${esc(d.name)}"></label>
+        <label>Sidebar icon<input type="text" id="sbIcon" value="${esc(d.sidebar.icon)}" placeholder="mdi:floor-plan"></label>
+      </div>`, side: "",
+    };
+  }
+
+  _popoverHtml() {
+    const r = this._draft.regions.find((x) => x.id === this._pop);
+    if (!r || this._step !== 2) return "";
+    const rc = r.rect;
+    const below = rc.y + rc.h < 70;
+    const rightAlign = rc.x > 55;
+    const pos = `${rightAlign ? `right:${100 - rc.x - rc.w}%` : `left:${rc.x}%`};${below ? `top:calc(${rc.y + rc.h}% + 8px)` : `bottom:calc(${100 - rc.y}% + 8px)`}`;
+    const opts = this._freeAreas(r.id).map((a) => `<option value="${esc(a.area_id)}" ${r.area_id === a.area_id ? "selected" : ""}>${esc(a.name)}</option>`).join("");
+    return `<div class="pop" id="pop" style="${pos}"><strong>Which room is this?</strong>
+      <select id="popArea"><option value="">Choose an existing area…</option>${opts}</select>
+      <div class="muted">or</div>
+      <div class="row"><input type="text" id="popNew" placeholder="Create a new area"><button class="btn secondary" data-act="popnew">Create</button></div>
+      <div class="row"><button class="btn" data-act="popdone">Done</button><button class="btn danger" data-act="popdel">Delete room</button></div></div>`;
   }
 
   _decorateEditor() {
     const layer = this.shadowRoot.getElementById("layer");
     if (!layer) return;
-    const d = this._draft;
+    const d = this._draft, step = this._step;
     let h = "";
-    for (const r of d.regions) {
+    if (step >= 2) for (const r of d.regions) {
       const s = r.id === this._sel;
-      h += `<div class="rect ${s ? "sel" : ""}" data-rid="${esc(r.id)}" style="left:${r.rect.x}%;top:${r.rect.y}%;width:${r.rect.w}%;height:${r.rect.h}%"><span class="lbl">${esc(r.label || "Unassigned")}</span>`;
-      if (s) for (const c of ["nw", "ne", "sw", "se"]) {
+      h += `<div class="rect ${s ? "sel" : ""} ${step === 3 && !s ? "dim" : ""}" data-rid="${esc(r.id)}" style="left:${r.rect.x}%;top:${r.rect.y}%;width:${r.rect.w}%;height:${r.rect.h}%"><span class="lbl">${esc(r.label || "Unassigned")}</span>`;
+      if (s && step === 2) for (const c of ["nw", "ne", "sw", "se"]) {
         h += `<div class="handle" data-corner="${c}" style="left:${c.includes("w") ? 0 : 100}%;top:${c.includes("n") ? 0 : 100}%"></div>`;
       }
       h += `</div>`;
     }
-    for (const dv of d.devices) {
+    if (step >= 3) for (const dv of d.devices) {
       const s = this._hass.states[dv.entity_id];
       const mine = dv.region_id === this._sel;
-      h += `<div class="dev ${s && isOn(s.state) ? "on" : ""}" data-placed="${esc(dv.entity_id)}" style="left:${dv.x}%;top:${dv.y}%;--k:.8;z-index:4" title="${esc(this._name(dv.entity_id))}"><ha-state-icon></ha-state-icon>${mine ? `<span class="x" data-rm="${esc(dv.entity_id)}">×</span>` : ""}</div>`;
+      h += `<div class="dev ${s && isOn(s.state) ? "on" : ""}" data-placed="${esc(dv.entity_id)}" style="left:${dv.x}%;top:${dv.y}%;--k:.8;z-index:4" title="${esc(this._name(dv.entity_id))}"><ha-state-icon></ha-state-icon>${mine && step === 3 ? `<span class="x" data-rm="${esc(dv.entity_id)}">×</span>` : ""}</div>`;
     }
+    h += this._popoverHtml();
     layer.innerHTML = h;
     layer.querySelectorAll("ha-state-icon").forEach((ic) => {
       const eid = ic.parentElement.dataset.placed;
       ic.hass = this._hass; ic.stateObj = this._hass.states[eid];
     });
     this._bindLayer();
+    this._bindPopover();
   }
 
   _pct(ev) {
@@ -472,76 +627,167 @@ class FloormapPanel extends HTMLElement {
     const $ = (id) => root.getElementById(id);
     $("mapName")?.addEventListener("input", (e) => (d.name = e.target.value));
     $("sbTitle")?.addEventListener("input", (e) => (d.sidebar.title = e.target.value));
+    $("sbIcon")?.addEventListener("input", (e) => (d.sidebar.icon = e.target.value));
     $("sbShow")?.addEventListener("change", (e) => (d.sidebar.show = e.target.checked));
-    $("tune")?.addEventListener("input", (e) => (d.dark_tune = Number(e.target.value)));
-    $("regLabel")?.addEventListener("input", (e) => { const r = this._selRegion(); if (r) { r.label = e.target.value; r._custom = true; } });
-    $("areaSel")?.addEventListener("change", (e) => this._assignArea(e.target.value));
-    $("fileLight")?.addEventListener("change", (e) => this._upload(e.target.files[0], false));
-    $("fileDark")?.addEventListener("change", (e) => this._upload(e.target.files[0], true));
-    root.querySelectorAll(".chip").forEach((chip) => chip.addEventListener("pointerdown", (ev) => this._dragChip(ev, chip)));
-    this._onEditAct = async (act) => {
-      if (act === "delregion") {
-        d.devices = d.devices.filter((x) => x.region_id !== this._sel);
-        d.regions = d.regions.filter((r) => r.id !== this._sel);
-        this._sel = null; this._render();
-      } else if (act === "cleardark") { d.dark_image = null; this._render(); }
-      else if (act === "addarea") {
-        const name = $("newArea").value.trim();
-        if (!name) return;
-        try {
-          const a = await this._hass.callWS({ type: "floormap/create_area", name });
-          this._areas.push(a);
-          await this._assignArea(a.area_id);
-        } catch (e) { this._say(e.message || "Could not create area"); }
+    $("tune")?.addEventListener("input", (e) => { d.dark_tune = Number(e.target.value); this._retune(); });
+    $("fileMain")?.addEventListener("change", (e) => this._upload(e.target.files[0], false));
+    $("fileAlt")?.addEventListener("change", (e) => this._upload(e.target.files[0], true));
+    const drop = $("drop");
+    if (drop) {
+      ["dragover", "dragenter"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+      drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+      drop.addEventListener("drop", (e) => { e.preventDefault(); this._upload(e.dataTransfer.files[0], false); });
+    }
+    root.querySelectorAll(".chip[data-eid]").forEach((chip) => chip.addEventListener("pointerdown", (ev) => this._dragChip(ev, chip)));
+    this._onEditAct = async (act, data) => {
+      const go = (n) => { if (this._canGo(n)) { this._step = n; this._pop = null; this._armedDev = null; this._enterStep(); } };
+      switch (act) {
+        case "next": go(this._step + 1); break;
+        case "prev": go(this._step - 1); break;
+        case "goto": go(Number(data.n)); break;
+        case "prev-theme": this._prev = data.t; this._render(); break;
+        case "imgtheme": d.image_theme = data.t; this._prev = data.t === "light" ? "dark" : "light"; this._render(); break;
+        case "clearalt": d.alt_image = null; this._render(); break;
+        case "armarea": this._armedArea = this._armedArea === data.id ? null : data.id; this._render(); break;
+        case "disarm": this._armedArea = null; this._render(); break;
+        case "selroom": this._sel = data.id; this._armedDev = null; if (this._step === 3) await this._loadDevices(); this._render(); break;
+        case "delroom": this._removeRegion(data.id); break;
+        case "newareatop": {
+          const name = $("newAreaTop").value.trim();
+          if (!name) return;
+          const a = await this._createArea(name);
+          if (a) { this._armedArea = a.area_id; this._render(); }
+          break;
+        }
+        case "popnew": {
+          const name = $("popNew").value.trim();
+          if (!name) return;
+          const a = await this._createArea(name);
+          if (a) await this._assignArea(this._pop, a.area_id);
+          break;
+        }
+        case "popdone": this._pop = null; this._render(); break;
+        case "popdel": this._removeRegion(this._pop); break;
+        case "autoplace": this._autoPlace([this._sel]); break;
+        case "autoplaceall": this._autoPlace(d.regions.map((r) => r.id)); break;
       }
     };
   }
 
-  _selRegion() { return this._draft.regions.find((r) => r.id === this._sel); }
+  async _enterStep() {
+    if (this._step === 3) {
+      await Promise.all(this._draft.regions.filter((r) => r.area_id).map((r) => this._ensureDevices(r.area_id)));
+      if (!this._sel || !this._draft.regions.some((r) => r.id === this._sel)) this._sel = this._draft.regions[0]?.id || null;
+    }
+    this._render();
+  }
+  async _ensureDevices(areaId) {
+    if (areaId && !this._areaDevices[areaId]) {
+      this._areaDevices[areaId] = await this._hass.callWS({ type: "floormap/area_devices", area_id: areaId });
+    }
+  }
+  async _loadDevices() { await this._ensureDevices(this._draft.regions.find((r) => r.id === this._sel)?.area_id); }
 
-  async _assignArea(areaId) {
-    const r = this._selRegion();
+  async _createArea(name) {
+    try {
+      const a = await this._hass.callWS({ type: "floormap/create_area", name });
+      this._areas.push(a);
+      return a;
+    } catch (e) { this._say(e.message || "Could not create area"); return null; }
+  }
+
+  _removeRegion(id) {
+    const d = this._draft;
+    d.devices = d.devices.filter((x) => x.region_id !== id);
+    d.regions = d.regions.filter((r) => r.id !== id);
+    if (this._sel === id) this._sel = null;
+    if (this._pop === id) this._pop = null;
+    this._render();
+  }
+
+  async _assignArea(regionId, areaId) {
+    const r = this._draft.regions.find((x) => x.id === regionId);
     if (!r) return;
     if (areaId && this._draft.regions.some((x) => x.id !== r.id && x.area_id === areaId)) {
       this._say("That area is already on this map"); return;
     }
     if (r.area_id !== areaId) this._draft.devices = this._draft.devices.filter((x) => x.region_id !== r.id);
     r.area_id = areaId || null;
-    const a = this._areas.find((x) => x.area_id === areaId);
-    if (a && (!r.label || !r._custom)) r.label = a.name;
-    if (areaId && !this._areaDevices[areaId]) {
-      this._areaDevices[areaId] = await this._hass.callWS({ type: "floormap/area_devices", area_id: areaId });
+    r.label = areaId ? this._areaName(areaId) : "";
+    this._pop = null;
+    this._armedArea = null;
+    await this._ensureDevices(areaId);
+    this._render();
+  }
+
+  _autoPlace(regionIds) {
+    const d = this._draft;
+    for (const id of regionIds) {
+      const reg = d.regions.find((r) => r.id === id);
+      if (!reg?.area_id) continue;
+      const placed = new Set(d.devices.map((x) => x.entity_id));
+      const avail = (this._areaDevices[reg.area_id] || []).filter((x) => !placed.has(x.entity_id));
+      const pts = gridPlace(reg.rect, avail.length, d.aspect);
+      avail.forEach((dev, i) => d.devices.push({ entity_id: dev.entity_id, region_id: reg.id, x: pts[i].x, y: pts[i].y }));
     }
     this._render();
   }
 
-  async _upload(file, dark) {
+  _retune() {
+    const img = this.shadowRoot.querySelector("#canvas img");
+    if (img && this._editorImage().filter) img.style.filter = darkFilter(this._draft.dark_tune);
+  }
+
+  async _upload(file, alt) {
     if (!file) return;
     try {
       const res = await this._hass.fetchWithAuth(UPLOAD, { method: "POST", headers: { "Content-Type": file.type }, body: file });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
       const { image } = await res.json();
       this._urls.set(image, URL.createObjectURL(file));
-      if (dark) this._draft.dark_image = image;
+      if (alt) this._draft.alt_image = image;
       else {
         this._draft.image = image;
         const bmp = await createImageBitmap(file);
         this._draft.aspect = bmp.width / bmp.height;
+        // Guess whether the plan is light or dark from its average brightness.
+        this._draft.image_theme = (await this._isDark(bmp)) ? "dark" : "light";
+        this._prev = this._draft.image_theme === "light" ? "dark" : "light";
       }
       this._render();
     } catch (e) { this._say(`Upload failed: ${e.message}`); }
   }
 
+  async _isDark(bmp) {
+    try {
+      const c = document.createElement("canvas"); c.width = 32; c.height = 32;
+      const ctx = c.getContext("2d"); ctx.drawImage(bmp, 0, 0, 32, 32);
+      const px = ctx.getImageData(0, 0, 32, 32).data;
+      let sum = 0; for (let i = 0; i < px.length; i += 4) sum += (px[i] + px[i + 1] + px[i + 2]) / 3;
+      return sum / (px.length / 4) < 110;
+    } catch { return false; }
+  }
+
+  _bindPopover() {
+    const root = this.shadowRoot, pop = root.getElementById("pop");
+    if (!pop) return;
+    pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+    root.getElementById("popArea")?.addEventListener("change", (e) => this._assignArea(this._pop, e.target.value));
+    pop.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); this._onAct(el.dataset.act, el.dataset); }));
+    root.getElementById("popArea")?.focus();
+  }
+
   _bindLayer() {
     const canvas = this.shadowRoot.getElementById("canvas");
     const layer = this.shadowRoot.getElementById("layer");
-    if (!canvas || !this._draft.image) return;
+    const step = this._step;
+    if (!canvas || !this._draft.image || step < 2 || step > 3) return;
     const d = this._draft;
     layer.querySelectorAll("[data-rm]").forEach((x) => x.addEventListener("pointerdown", (ev) => {
       ev.stopPropagation(); d.devices = d.devices.filter((v) => v.entity_id !== x.dataset.rm); this._render();
     }));
     layer.querySelectorAll("[data-placed]").forEach((el) => el.addEventListener("pointerdown", (ev) => {
-      if (ev.target.dataset.rm) return;
+      if (ev.target.dataset.rm || step !== 3) return;
       const dv = d.devices.find((v) => v.entity_id === el.dataset.placed);
       const region = d.regions.find((r) => r.id === dv.region_id);
       if (region.id !== this._sel) return;
@@ -552,23 +798,36 @@ class FloormapPanel extends HTMLElement {
         el.style.left = dv.x + "%"; el.style.top = dv.y + "%";
       }, () => {});
     }));
+    if (step === 3) {
+      layer.querySelectorAll(".rect").forEach((box) => box.addEventListener("pointerdown", (ev) => {
+        if (ev.target.closest("[data-placed]")) return;
+        ev.stopPropagation();
+        const reg = d.regions.find((r) => r.id === box.dataset.rid);
+        if (this._armedDev && reg.id === this._sel) {
+          const p = this._pct(ev);
+          d.devices.push({ entity_id: this._armedDev, region_id: reg.id, x: p.x, y: p.y });
+          this._armedDev = null; this._render(); return;
+        }
+        this._sel = reg.id; this._armedDev = null;
+        this._loadDevices().then(() => this._render());
+      }));
+      return;
+    }
     layer.querySelectorAll(".handle").forEach((hd) => hd.addEventListener("pointerdown", (ev) => {
       ev.stopPropagation(); ev.preventDefault();
-      const reg = this._selRegion(), box = hd.parentElement;
+      const reg = d.regions.find((r) => r.id === this._sel), box = hd.parentElement;
       this._track(ev, (p) => {
         const next = resizeCorner(reg.rect, hd.dataset.corner, p.x, p.y);
         if (anyOverlap(next, d.regions, reg.id)) { box.classList.add("bad"); return; }
         box.classList.remove("bad");
-        reg.rect = next;
-        this._placeBox(box, next);
-        this._clampDevices(reg);
+        reg.rect = next; this._placeBox(box, next); this._clampDevices(reg);
       }, () => this._render());
     }));
     layer.querySelectorAll(".rect").forEach((box) => box.addEventListener("pointerdown", (ev) => {
-      if (ev.target.closest(".handle") || ev.target.closest("[data-placed]")) return;
+      if (ev.target.closest(".handle")) return;
       ev.stopPropagation();
       const reg = d.regions.find((r) => r.id === box.dataset.rid);
-      if (this._sel !== reg.id) { this._sel = reg.id; this._render(); return; }
+      if (this._sel !== reg.id) { this._sel = reg.id; this._pop = reg.area_id ? null : reg.id; this._render(); return; }
       ev.preventDefault();
       const start = this._pct(ev), orig = { ...reg.rect };
       this._track(ev, (p) => {
@@ -582,7 +841,7 @@ class FloormapPanel extends HTMLElement {
     }));
     // Draw a new room on empty space (mouse drag, or touch tap / drag).
     canvas.onpointerdown = (ev) => {
-      if (ev.target.closest(".rect")) return;
+      if (ev.target.closest(".rect") || ev.target.closest("#pop")) return;
       ev.preventDefault();
       const p0 = this._pct(ev), touch = ev.pointerType === "touch";
       const ghost = document.createElement("div");
@@ -592,15 +851,17 @@ class FloormapPanel extends HTMLElement {
         cur = rectFromPoints(p0.x, p0.y, p.x, p.y);
         ghost.classList.toggle("bad", anyOverlap(cur, d.regions));
         this._placeBox(ghost, cur);
-      }, (p) => {
+      }, async () => {
         ghost.remove();
         let rect = cur && cur.w >= 2 && cur.h >= 2 ? cur : null;
         if (!rect && touch) rect = defaultSquare(p0.x, p0.y, d.aspect);
-        if (!rect) { this._sel = null; this._render(); return; }
+        if (!rect) { this._sel = null; this._pop = null; this._render(); return; }
         if (anyOverlap(rect, d.regions)) { this._say("Rooms can't overlap"); this._render(); return; }
         const id = `r${Date.now().toString(36)}`;
         d.regions.push({ id, area_id: null, label: "", rect });
-        this._sel = id; this._render();
+        this._sel = id;
+        if (this._armedArea) await this._assignArea(id, this._armedArea);
+        else { this._pop = id; this._render(); }
       });
     };
   }
@@ -625,22 +886,29 @@ class FloormapPanel extends HTMLElement {
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   }
 
+  // Drag a device chip onto the plan; a plain tap arms it for tap-to-place instead.
   _dragChip(ev, chip) {
     ev.preventDefault();
+    const sx = ev.clientX, sy = ev.clientY;
+    let moved = false;
     const ghost = document.createElement("div");
-    ghost.className = "ghost"; ghost.textContent = chip.textContent;
+    ghost.className = "ghost"; ghost.textContent = chip.textContent; ghost.style.display = "none";
     this.shadowRoot.appendChild(ghost);
     const place = (e) => { ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px"; };
-    place(ev);
-    const move = (e) => place(e);
+    const move = (e) => {
+      if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) > 6) { moved = true; ghost.style.display = ""; }
+      place(e);
+    };
     const up = (e) => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
       ghost.remove();
+      if (!moved) { this._armedDev = this._armedDev === chip.dataset.eid ? null : chip.dataset.eid; this._render(); return; }
       const cv = this.shadowRoot.getElementById("canvas").getBoundingClientRect();
       if (e.clientX < cv.left || e.clientX > cv.right || e.clientY < cv.top || e.clientY > cv.bottom) return;
-      const p = this._pct(e), reg = this._selRegion();
+      const p = this._pct(e), reg = this._draft.regions.find((r) => r.id === this._sel);
       if (!reg || !pointInRect(p.x, p.y, reg.rect)) { this._say("Drop the device inside its room"); return; }
       this._draft.devices.push({ entity_id: chip.dataset.eid, region_id: reg.id, x: p.x, y: p.y });
+      this._armedDev = null;
       this._render();
     };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
@@ -652,7 +920,7 @@ class FloormapPanel extends HTMLElement {
     if (!d.image) { this._say("Upload a floor plan image"); return; }
     const payload = {
       ...(d.id ? { id: d.id } : {}),
-      name: d.name.trim(), image: d.image, dark_image: d.dark_image, dark_tune: d.dark_tune, aspect: d.aspect,
+      name: d.name.trim(), image: d.image, image_theme: d.image_theme, alt_image: d.alt_image, dark_tune: d.dark_tune, aspect: d.aspect,
       sidebar: { show: d.sidebar.show, title: d.sidebar.title || d.name.trim(), icon: d.sidebar.icon || "mdi:floor-plan" },
       regions: d.regions.map((r) => ({ id: r.id, area_id: r.area_id, label: r.label || "", rect: r.rect })),
       devices: d.devices,

@@ -109,3 +109,23 @@ export function darkFilter(tune) {
 
 export const isOn = (state) =>
   ["on", "unlocked", "open", "playing", "home", "heat", "cool"].includes(state);
+
+// Spread n devices evenly inside a room, away from its edges.
+export function gridPlace(rect, n, aspect = 1) {
+  if (n <= 0) return [];
+  const rw = rect.w * aspect; // compare in screen-proportional units
+  const rh = rect.h;
+  const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt((n * rw) / rh))));
+  const rows = Math.ceil(n / cols);
+  const pts = [];
+  for (let i = 0; i < n; i += 1) {
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    const inRow = r === rows - 1 ? n - r * cols : cols;
+    pts.push({
+      x: rect.x + (rect.w * (c + 0.5 + (cols - inRow) / 2)) / cols,
+      y: rect.y + (rect.h * (r + 0.5)) / rows,
+    });
+  }
+  return pts;
+}

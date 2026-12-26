@@ -50,11 +50,15 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
     image = data.get("image")
     if not isinstance(image, str) or not _IMAGE.match(image):
         raise MapError("image is required")
-    dark = data.get("dark_image")
-    if dark in ("", None):
-        dark = None
-    elif not isinstance(dark, str) or not _IMAGE.match(dark):
-        raise MapError("invalid dark_image")
+    theme = data.get("image_theme", "light")
+    if theme not in ("light", "dark"):
+        raise MapError("image_theme must be light or dark")
+    # alt_image is a custom image for the *other* theme (dark_image is the old name).
+    alt = data.get("alt_image") or data.get("dark_image")
+    if alt in ("", None):
+        alt = None
+    elif not isinstance(alt, str) or not _IMAGE.match(alt):
+        raise MapError("invalid alt_image")
     tune = int(_num(data.get("dark_tune", 50), "dark_tune"))
     aspect = _num(data.get("aspect", 1.0), "aspect", 0.05, 20)
 
@@ -119,7 +123,8 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
         "id": mid,
         "name": name,
         "image": image,
-        "dark_image": dark,
+        "image_theme": theme,
+        "alt_image": alt,
         "dark_tune": tune,
         "aspect": aspect,
         "sidebar": sidebar,

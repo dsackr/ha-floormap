@@ -52,8 +52,9 @@ class MapStore:
         out: set[str] = set()
         for m in self.maps.values():
             out.add(m["image"])
-            if m.get("dark_image"):
-                out.add(m["dark_image"])
+            for key in ("alt_image", "dark_image"):
+                if m.get(key):
+                    out.add(m[key])
         return out
 
 

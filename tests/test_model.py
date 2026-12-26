@@ -29,7 +29,7 @@ def test_valid_map_roundtrip():
     out = model.validate_map(base())
     assert out["id"] == "home"
     assert out["sidebar"]["title"] == "Home" and out["sidebar"]["icon"] == "mdi:floor-plan"
-    assert out["dark_tune"] == 50 and out["dark_image"] is None
+    assert out["dark_tune"] == 50 and out["alt_image"] is None and out["image_theme"] == "light"
     assert model.validate_map(out) == out  # idempotent
 
 
@@ -80,3 +80,12 @@ def test_region_out_of_bounds_and_tiny():
 def test_slugify():
     assert model.slugify("Dale's House!") == "dale_s_house"
     assert model.slugify("???") == "map"
+
+
+def test_image_theme_and_legacy_dark_image():
+    out = model.validate_map(base(image_theme="dark"))
+    assert out["image_theme"] == "dark"
+    legacy = model.validate_map(base(dark_image="c" * 32 + ".jpg"))
+    assert legacy["alt_image"] == "c" * 32 + ".jpg"
+    with pytest.raises(model.MapError):
+        model.validate_map(base(image_theme="sepia"))

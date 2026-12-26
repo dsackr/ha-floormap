@@ -44,3 +44,15 @@ test("lock toggles by state", () => {
   assert.deepEqual(g.toggleService("lock", "unlocked"), ["lock", "lock"]);
   assert.deepEqual(g.toggleService("light", "on"), ["homeassistant", "toggle"]);
 });
+
+test("gridPlace keeps every device inside the room and apart", () => {
+  const rect = { x: 10, y: 20, w: 30, h: 20 };
+  for (const n of [1, 2, 5, 9, 14]) {
+    const pts = g.gridPlace(rect, n, 0.8);
+    assert.equal(pts.length, n);
+    for (const p of pts) assert.ok(g.pointInRect(p.x, p.y, rect));
+    const keys = new Set(pts.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`));
+    assert.equal(keys.size, n);
+  }
+  assert.deepEqual(g.gridPlace(rect, 0), []);
+});
