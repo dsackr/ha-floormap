@@ -24,7 +24,7 @@ button.btn:disabled{opacity:.5;cursor:default}
 .card h3{margin:0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .muted{color:var(--secondary-text-color);font-size:13px}
-.stage{position:relative;width:100%;overflow:hidden;background:var(--card-background-color);border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.stage{position:relative;width:min(100%,calc((100vh - 170px)*var(--asp,1)));margin:0 auto;overflow:hidden;background:var(--card-background-color);border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .plane{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;transition:transform .45s ease}
 .plane img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none}
 .region{position:absolute;border:2px solid transparent;border-radius:4px;cursor:pointer;transition:background .2s,border-color .2s}
@@ -231,7 +231,7 @@ class FloormapPanel extends HTMLElement {
       ? `<button class="btn secondary" data-act="edit" data-id="${esc(m.id)}">Edit</button>` : "";
     const back = this._mapId ? "" : `<button class="btn secondary" data-act="manager">All maps</button>`;
     return this._frame(m.name, back + actions, `<div class="page">
-      <div class="stage" style="aspect-ratio:${m.aspect}">
+      <div class="stage" style="aspect-ratio:${m.aspect};--asp:${m.aspect}">
         <div class="plane"><img alt="Floor plan" src="${url}" style="${filter}">${regions}${devs}</div>
         ${this._zoom ? `<button class="btn back" data-act="zoomout">← Whole map</button>` : ""}
       </div></div>
@@ -466,7 +466,7 @@ class FloormapPanel extends HTMLElement {
     const d = this._draft;
     const shown = this._editorImage();
     const url = d.image ? await this._imageUrl(shown.name) : "";
-    const canvas = d.image ? `<div class="stage canvas" id="canvas" style="aspect-ratio:${d.aspect}">
+    const canvas = d.image ? `<div class="stage canvas" id="canvas" style="aspect-ratio:${d.aspect};--asp:${d.aspect}">
         <img alt="Floor plan" src="${url}" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;${shown.filter}">
         <div id="layer"></div></div>` : "";
     let main = "", side = "";

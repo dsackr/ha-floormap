@@ -134,6 +134,28 @@ def ws_create_area(hass, connection, msg):
     connection.send_result(msg["id"], {"area_id": area.id, "name": area.name})
 
 
+_PLACEABLE = {
+    "light", "switch", "lock", "fan", "cover", "climate", "camera", "media_player",
+    "vacuum", "input_boolean", "humidifier", "siren", "valve", "water_heater",
+    "alarm_control_panel", "remote", "lawn_mower",
+}
+_USEFUL_BINARY = {
+    "door", "window", "motion", "occupancy", "presence", "garage_door", "opening",
+    "lock", "smoke", "moisture", "gas", "carbon_monoxide",
+}
+
+
+def _useful_sensor(hass, entry) -> bool:
+    """Keep door/motion-style binary sensors and temperature sensors."""
+    if entry.domain not in ("binary_sensor", "sensor"):
+        return False
+    state = hass.states.get(entry.entity_id)
+    cls = (state.attributes.get("device_class") if state else None) or entry.device_class or entry.original_device_class
+    if entry.domain == "binary_sensor":
+        return cls in _USEFUL_BINARY
+    return cls == "temperature"
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {vol.Required("type"): "floormap/area_devices", vol.Required("area_id"): str}
@@ -146,6 +168,10 @@ def ws_area_devices(hass, connection, msg):
     out = []
     for entry in ent_reg.entities.values():
         if entry.disabled_by or entry.hidden_by:
+            continue
+        if entry.entity_category is not None:
+            continue  # config/diagnostic entities are noise on a floor plan
+        if entry.domain not in _PLACEABLE and not _useful_sensor(hass, entry):
             continue
         entity_area = entry.area_id
         if entity_area is None and entry.device_id:
