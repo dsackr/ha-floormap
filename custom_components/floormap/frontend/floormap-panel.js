@@ -416,9 +416,9 @@ class FloormapPanel extends HTMLElement {
     this._isNew = !map;
     this._sel = null; this._pop = null; this._armedArea = null; this._armedDev = null;
     this._prev = "light";
-    this._step = map ? 2 : 1;
+    this._step = map ? (map.devices?.length ? 3 : 2) : 1;
     this._mode = "edit";
-    this._render();
+    await this._enterStep();
   }
 
   _cancelEdit() {
@@ -790,13 +790,15 @@ class FloormapPanel extends HTMLElement {
       if (ev.target.dataset.rm || step !== 3) return;
       const dv = d.devices.find((v) => v.entity_id === el.dataset.placed);
       const region = d.regions.find((r) => r.id === dv.region_id);
-      if (region.id !== this._sel) return;
       ev.stopPropagation(); ev.preventDefault();
+      // Grabbing a device from another room selects that room too.
+      const switched = region.id !== this._sel;
+      if (switched) this._sel = region.id;
       this._track(ev, (p) => {
         const r = region.rect;
         dv.x = clamp(p.x, r.x, r.x + r.w); dv.y = clamp(p.y, r.y, r.y + r.h);
         el.style.left = dv.x + "%"; el.style.top = dv.y + "%";
-      }, () => {});
+      }, async () => { if (switched) await this._loadDevices(); this._render(); });
     }));
     if (step === 3) {
       layer.querySelectorAll(".rect").forEach((box) => box.addEventListener("pointerdown", (ev) => {
