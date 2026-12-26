@@ -37,6 +37,102 @@ def rects_overlap(a: dict, b: dict) -> bool:
     )
 
 
+def rect_points(r: dict) -> list[list[float]]:
+    return [[r["x"], r["y"]], [r["x"] + r["w"], r["y"]], [r["x"] + r["w"], r["y"] + r["h"]], [r["x"], r["y"] + r["h"]]]
+
+
+def region_points(reg: dict) -> list[list[float]]:
+    pts = reg.get("points")
+    return pts if pts and len(pts) >= 3 else rect_points(reg["rect"])
+
+
+def _bbox(pts):
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}
+
+
+def _cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _on_segment(p, a, b):
+    return (
+        abs(_cross(a, b, p)) < 1e-7
+        and min(a[0], b[0]) - EPS <= p[0] <= max(a[0], b[0]) + EPS
+        and min(a[1], b[1]) - EPS <= p[1] <= max(a[1], b[1]) + EPS
+    )
+
+
+def _edges(pts):
+    return [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
+
+
+def point_in_poly(px: float, py: float, pts) -> bool:
+    """Boundary counts as inside."""
+    if any(_on_segment((px, py), a, b) for a, b in _edges(pts)):
+        return True
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if (yi > py) != (yj > py) and px < (xj - xi) * (py - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _strictly_inside(p, pts) -> bool:
+    return point_in_poly(p[0], p[1], pts) and not any(_on_segment(p, a, b) for a, b in _edges(pts))
+
+
+def _proper_cross(a, b, c, d) -> bool:
+    d1, d2, d3, d4 = _cross(a, b, c), _cross(a, b, d), _cross(c, d, a), _cross(c, d, b)
+    return ((d1 > EPS and d2 < -EPS) or (d1 < -EPS and d2 > EPS)) and (
+        (d3 > EPS and d4 < -EPS) or (d3 < -EPS and d4 > EPS)
+    )
+
+
+def _centroid(pts):
+    a = cx = cy = 0.0
+    for (x0, y0), (x1, y1) in _edges(pts):
+        f = x0 * y1 - x1 * y0
+        a += f
+        cx += (x0 + x1) * f
+        cy += (y0 + y1) * f
+    if abs(a) < 1e-9:
+        b = _bbox(pts)
+        return [b["x"] + b["w"] / 2, b["y"] + b["h"] / 2]
+    return [cx / (3 * a), cy / (3 * a)]
+
+
+def is_simple(pts) -> bool:
+    if len(pts) < 3:
+        return False
+    e = _edges(pts)
+    for i in range(len(e)):
+        for j in range(i + 1, len(e)):
+            adjacent = j == i + 1 or (i == 0 and j == len(e) - 1)
+            if not adjacent and _proper_cross(*e[i], *e[j]):
+                return False
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in e) / 2
+    return abs(area) > 0.5
+
+
+def polys_overlap(a, b) -> bool:
+    """True when two polygons share area (touching edges or corners is fine)."""
+    if not rects_overlap(_bbox(a), _bbox(b)):
+        return False
+    if any(_proper_cross(p, q, r, s) for p, q in _edges(a) for r, s in _edges(b)):
+        return True
+
+    def probes(pts):
+        return [_centroid(pts), *pts, *[[(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] for p, q in _edges(pts)]]
+
+    return any(_strictly_inside(p, b) for p in probes(a)) or any(_strictly_inside(p, a) for p in probes(b))
+
+
 def validate_map(data: dict, map_id: str | None = None) -> dict:
     """Return a cleaned copy of a map or raise MapError."""
     if not isinstance(data, dict):
@@ -77,8 +173,22 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
         if not _SLUG.match(rid) or rid in seen_ids:
             raise MapError("region ids must be unique slugs")
         seen_ids.add(rid)
-        rect_in = raw.get("rect") or {}
-        rect = {k: _num(rect_in.get(k), f"region {k}") for k in ("x", "y", "w", "h")}
+        pts_in = raw.get("points")
+        if pts_in:
+            if not isinstance(pts_in, list) or not 3 <= len(pts_in) <= 40:
+                raise MapError("a room needs between 3 and 40 corners")
+            points = []
+            for pt in pts_in:
+                if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                    raise MapError("corners must be [x, y] pairs")
+                points.append([_num(pt[0], "corner x"), _num(pt[1], "corner y")])
+            if not is_simple(points):
+                raise MapError("a room's outline can't cross itself")
+            rect = _bbox(points)
+        else:
+            rect_in = raw.get("rect") or {}
+            rect = {k: _num(rect_in.get(k), f"region {k}") for k in ("x", "y", "w", "h")}
+            points = rect_points(rect)
         if rect["w"] < 1 or rect["h"] < 1:
             raise MapError("regions must be at least 1% wide and tall")
         if rect["x"] + rect["w"] > 100 + EPS or rect["y"] + rect["h"] > 100 + EPS:
@@ -90,7 +200,7 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
                 raise MapError("an area can only be assigned to one region")
             seen_areas.add(area_id)
         for other in regions:
-            if rects_overlap(rect, other["rect"]):
+            if polys_overlap(points, region_points(other)):
                 raise MapError("Rooms can't overlap")
         regions.append(
             {
@@ -98,6 +208,7 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
                 "area_id": area_id,
                 "label": str(raw.get("label") or "")[:64],
                 "rect": rect,
+                "points": points,
             }
         )
 
@@ -114,8 +225,7 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
             raise MapError(f"device {ent} references an unknown region")
         x = _num(raw.get("x"), "device x")
         y = _num(raw.get("y"), "device y")
-        r = region["rect"]
-        if not (r["x"] - EPS <= x <= r["x"] + r["w"] + EPS and r["y"] - EPS <= y <= r["y"] + r["h"] + EPS):
+        if not point_in_poly(x, y, region["points"]):
             raise MapError(f"device {ent} must stay inside its room")
         devices.append({"entity_id": ent, "region_id": region["id"], "x": x, "y": y})
 

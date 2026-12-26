@@ -1,6 +1,8 @@
 import {
-  actionFor, anyOverlap, clamp, clampRect, darkFilter, defaultSquare, domainOf,
-  gridPlace, isOn, pointInRect, rectFromPoints, resizeCorner, toggleService, zoomTransform,
+  actionFor, anyOverlap, anyOverlapPoly, bbox, centroid, clamp, clampRect, darkFilter, defaultSquare, domainOf,
+  gridPlacePoly, isOn, isSimple, mergeStraight, moveWall, pointInPoly, rectFromPoints, rectPoints, regionPoints,
+  slidable, slideCorner, snapInside, splitWall, tidyWalls, wallAxis,
+  toggleService, zoomTransform,
 } from "./geometry.js";
 
 const UPLOAD = "/api/floormap/upload";
@@ -27,11 +29,11 @@ button.btn:disabled{opacity:.5;cursor:default}
 .stage{position:relative;width:min(100%,calc((100vh - 170px)*var(--asp,1)));margin:0 auto;overflow:hidden;background:var(--card-background-color);border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .plane{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;transition:transform .45s ease}
 .plane img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none}
-.region{position:absolute;border:2px solid transparent;border-radius:4px;cursor:pointer;transition:background .2s,border-color .2s}
-.region:hover{background:rgba(3,169,244,.15);border-color:var(--primary-color)}
+.region{position:absolute;cursor:pointer;transition:background .2s}
+.region:hover{background:rgba(3,169,244,.22)}
 .region.lit{background:rgba(255,193,7,.18)}
-.region.active{pointer-events:none;border-color:transparent;background:transparent}
-.region .lbl{position:absolute;left:4px;top:2px;font-size:11px;font-weight:600;background:var(--card-background-color);color:var(--primary-text-color);padding:1px 6px;border-radius:8px;opacity:.85;pointer-events:none;white-space:nowrap}
+.region.active{pointer-events:none;background:transparent}
+.region .lbl{position:absolute;left:var(--lx,50%);top:var(--ly,50%);transform:translate(-50%,-50%);font-size:11px;font-weight:600;background:var(--card-background-color);color:var(--primary-text-color);padding:1px 6px;border-radius:8px;opacity:.85;pointer-events:none;white-space:nowrap}
 .dev{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--card-background-color);color:var(--state-icon-color,var(--secondary-text-color));box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;touch-action:manipulation;transform:scale(var(--k,1));transition:transform .45s ease;--mdc-icon-size:22px}
 .dev.on{color:var(--state-light-on-color,var(--amber-color,#ffc107))}
 .dev.off{opacity:.9}
@@ -50,10 +52,22 @@ button.btn:disabled{opacity:.5;cursor:default}
 .side label{font-size:13px;color:var(--secondary-text-color);display:flex;flex-direction:column;gap:4px}
 .side input[type=text],.side select,.bar input[type=text]{padding:8px;border-radius:6px;border:1px solid var(--divider-color);background:var(--primary-background-color);color:var(--primary-text-color);font-size:14px}
 .canvas{touch-action:none;cursor:crosshair}
-.rect{position:absolute;border:2px solid var(--primary-color);background:rgba(3,169,244,.18);border-radius:3px}
-.rect.sel{border-color:var(--accent-color,#ff9800);background:rgba(255,152,0,.2)}
-.rect.bad{border-color:var(--error-color,#db4437);background:rgba(219,68,55,.25)}
-.rect .lbl{position:absolute;left:2px;top:0;font-size:11px;font-weight:600;background:var(--card-background-color);padding:0 4px;border-radius:6px;pointer-events:none;white-space:nowrap}
+.rect{position:absolute;pointer-events:none}
+.rect svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.rect polygon{fill:rgba(3,169,244,.18);stroke:var(--primary-color);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round;pointer-events:all;cursor:pointer}
+.rect.sel polygon{fill:rgba(255,152,0,.2);stroke:var(--accent-color,#ff9800)}
+.rect.bad polygon{fill:rgba(219,68,55,.25);stroke:var(--error-color,#db4437)}
+.rect.ghostbox{border:2px solid var(--primary-color);background:rgba(3,169,244,.18);border-radius:3px}
+.rect.ghostbox.bad{border-color:var(--error-color,#db4437);background:rgba(219,68,55,.25)}
+.dragging .handle{display:none}
+.handle.grip::after{border-radius:4px;border:2px solid #fff;background:var(--accent-color,#ff9800);box-shadow:0 0 3px rgba(0,0,0,.5)}
+.handle.gh{cursor:ns-resize}.handle.gh::after{width:30px;height:9px}
+.handle.gv{cursor:ew-resize}.handle.gv::after{width:9px;height:30px}
+.handle.plus{width:30px;height:30px;margin:-15px 0 0 -15px;cursor:copy}
+.handle.plus::after{content:"+";width:16px;height:16px;line-height:14px;text-align:center;font-weight:700;font-size:14px;color:#fff;background:var(--primary-color);border:2px solid #fff;box-sizing:border-box}
+.handle.slide{width:30px;height:30px;margin:-15px 0 0 -15px;cursor:move}
+.handle.slide::after{width:10px;height:10px;background:var(--primary-color)}
+.rect .lbl{position:absolute;left:var(--lx,50%);top:var(--ly,50%);transform:translate(-50%,-50%);font-size:11px;font-weight:600;background:var(--card-background-color);padding:0 4px;border-radius:6px;pointer-events:none;white-space:nowrap}
 .handle{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;touch-action:none;display:flex;align-items:center;justify-content:center;z-index:3}
 .handle::after{content:"";width:14px;height:14px;border-radius:50%;background:var(--accent-color,#ff9800);border:2px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.5)}
 .tray{display:flex;flex-wrap:wrap;gap:6px}
@@ -222,7 +236,7 @@ class FloormapPanel extends HTMLElement {
     const url = await this._imageUrl(matches || !alt ? m.image : alt);
     const filter = !matches && !alt ? `filter:${darkFilter(m.dark_tune)};` : "";
     const regions = m.regions.map((r) => `
-      <div class="region" data-region="${esc(r.id)}" style="left:${r.rect.x}%;top:${r.rect.y}%;width:${r.rect.w}%;height:${r.rect.h}%">
+      <div class="region" data-region="${esc(r.id)}" style="${this._polyStyle(r)}">
         <span class="lbl">${esc(r.label)}</span></div>`).join("");
     const devs = m.devices.map((d) => `
       <div class="dev passive" data-eid="${esc(d.entity_id)}" data-region="${esc(d.region_id)}" style="left:${d.x}%;top:${d.y}%" title="${esc(this._name(d.entity_id))}">
@@ -236,6 +250,14 @@ class FloormapPanel extends HTMLElement {
         ${this._zoom ? `<button class="btn back" data-act="zoomout">← Whole map</button>` : ""}
       </div></div>
       ${this._dialogHtml()}`);
+  }
+
+  // Position/shape of a room: its bounding box, clipped to the room's outline.
+  _polyStyle(r) {
+    const pts = regionPoints(r), b = bbox(pts);
+    const rel = (p) => `${(((p[0] - b.x) / b.w) * 100).toFixed(3)}% ${(((p[1] - b.y) / b.h) * 100).toFixed(3)}%`;
+    const c = centroid(pts);
+    return `left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%;clip-path:polygon(${pts.map(rel).join(",")});--lx:${(((c[0] - b.x) / b.w) * 100).toFixed(2)}%;--ly:${(((c[1] - b.y) / b.h) * 100).toFixed(2)}%`;
   }
 
   _dialogHtml() {
@@ -256,7 +278,7 @@ class FloormapPanel extends HTMLElement {
     const W = stage.clientWidth, H = stage.clientHeight;
     let s = 1, tx = 0, ty = 0;
     const region = this._map.regions.find((r) => r.id === this._zoom);
-    if (region) ({ s, tx, ty } = zoomTransform(region.rect, W, H));
+    if (region) ({ s, tx, ty } = zoomTransform(bbox(regionPoints(region)), W, H));
     plane.style.transform = `translate(${tx}px,${ty}px) scale(${s})`;
     plane.querySelectorAll(".region").forEach((el) => el.classList.toggle("active", el.dataset.region === this._zoom));
     plane.querySelectorAll(".dev").forEach((el) => {
@@ -267,7 +289,7 @@ class FloormapPanel extends HTMLElement {
       el.querySelector(".nm").hidden = !mine;
     });
     plane.querySelectorAll(".region .lbl").forEach((el) => {
-      el.style.transform = region ? `scale(${1 / s})` : "";
+      el.style.transform = region ? `scale(${1 / s}) translate(-50%,-50%)` : "";
       el.style.transformOrigin = "0 0";
     });
     if (!animate) requestAnimationFrame(() => (plane.style.transition = ""));
@@ -413,6 +435,7 @@ class FloormapPanel extends HTMLElement {
     };
     if (this._draft.dark_image && !this._draft.alt_image) this._draft.alt_image = this._draft.dark_image;
     this._draft.image_theme = this._draft.image_theme || "light";
+    for (const r of this._draft.regions) r.points = regionPoints(r).map((p) => [p[0], p[1]]);
     this._isNew = !map;
     this._sel = null; this._pop = null; this._armedArea = null; this._armedDev = null;
     this._prev = "light";
@@ -524,7 +547,7 @@ class FloormapPanel extends HTMLElement {
         <span class="dot ${r.area_id ? "ok" : "warn"}"></span><span style="flex:1">${esc(r.label || "Unnamed room")}<span class="muted"> ${r.area_id ? "· " + esc(this._areaName(r.area_id)) : "· no area yet"}</span></span>
         <button class="icon sm" title="Delete room" data-act="delroom" data-id="${esc(r.id)}">✕</button></div>`).join("");
     return {
-      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square, then drag its corners.</span></div>`}${canvas}`,
+      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square. Select a room to reshape it: drag a wall's bar to move the wall, tap a + to add a corner (then pull part of the wall out), double-click a corner dot to remove it.</span></div>`}${canvas}`,
       side: `<div class="card"><strong>1. Outline each room</strong>
           <div class="muted">Drag a box around a room. Rooms can't overlap. Pick which Home Assistant area it is right after you draw it.</div></div>
         <div class="card"><strong>Or start from an area</strong><div class="muted">Tap one, then draw its room:</div><div class="tray">${chips}</div>
@@ -595,12 +618,22 @@ class FloormapPanel extends HTMLElement {
     const d = this._draft, step = this._step;
     let h = "";
     if (step >= 2) for (const r of d.regions) {
-      const s = r.id === this._sel;
-      h += `<div class="rect ${s ? "sel" : ""} ${step === 3 && !s ? "dim" : ""}" data-rid="${esc(r.id)}" style="left:${r.rect.x}%;top:${r.rect.y}%;width:${r.rect.w}%;height:${r.rect.h}%"><span class="lbl">${esc(r.label || "Unassigned")}</span>`;
-      if (s && step === 2) for (const c of ["nw", "ne", "sw", "se"]) {
-        h += `<div class="handle" data-corner="${c}" style="left:${c.includes("w") ? 0 : 100}%;top:${c.includes("n") ? 0 : 100}%"></div>`;
+      const sel = r.id === this._sel;
+      h += `<div class="rect ${sel ? "sel" : ""} ${step === 3 && !sel ? "dim" : ""}" data-rid="${esc(r.id)}" style="${this._boxStyle(r)}"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${this._polyAttr(r)}"></polygon></svg><span class="lbl">${esc(r.label || "Unassigned")}</span></div>`;
+    }
+    if (step === 2 && this._sel) {
+      const r = d.regions.find((x) => x.id === this._sel);
+      if (r) {
+        const pts = r.points, n = pts.length;
+        pts.forEach((p, i) => {
+          const q = pts[(i + 1) % n], axis = wallAxis(pts, i);
+          if (axis < 0) return;
+          const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+          h += `<div class="handle grip ${axis === 1 ? "gh" : "gv"}" data-w="${i}" title="Drag to move this wall" style="left:${mx}%;top:${my}%"></div>`;
+          h += `<div class="handle plus" data-p="${i}" title="Add a corner here" style="left:${p[0] + (q[0] - p[0]) * 0.2}%;top:${p[1] + (q[1] - p[1]) * 0.2}%"></div>`;
+        });
+        pts.forEach((p, i) => { if (slidable(pts, i)) h += `<div class="handle slide" data-v="${i}" title="Drag along the wall (double-click to remove)" style="left:${p[0]}%;top:${p[1]}%"></div>`; });
       }
-      h += `</div>`;
     }
     if (step >= 3) for (const dv of d.devices) {
       const s = this._hass.states[dv.entity_id];
@@ -615,6 +648,31 @@ class FloormapPanel extends HTMLElement {
     });
     this._bindLayer();
     this._bindPopover();
+  }
+
+  _boxStyle(r) {
+    const b = bbox(r.points), c = centroid(r.points);
+    return `left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%;--lx:${(((c[0] - b.x) / b.w) * 100).toFixed(2)}%;--ly:${(((c[1] - b.y) / b.h) * 100).toFixed(2)}%`;
+  }
+  _polyAttr(r) {
+    const b = bbox(r.points);
+    return r.points.map((p) => `${(((p[0] - b.x) / b.w) * 100).toFixed(3)},${(((p[1] - b.y) / b.h) * 100).toFixed(3)}`).join(" ");
+  }
+  // Refresh one room's on-screen shape while dragging (no full re-render).
+  _syncPoly(reg) {
+    const layer = this.shadowRoot.getElementById("layer");
+    reg.rect = bbox(reg.points);
+    const box = layer.querySelector(`.rect[data-rid="${reg.id}"]`);
+    if (box) { box.setAttribute("style", this._boxStyle(reg)); box.querySelector("polygon").setAttribute("points", this._polyAttr(reg)); }
+  }
+  _pointsOk(reg, pts) {
+    return isSimple(pts) && !anyOverlapPoly(pts, this._draft.regions, reg.id);
+  }
+  _keepDevicesInside(reg) {
+    for (const v of this._draft.devices) {
+      if (v.region_id !== reg.id || pointInPoly(v.x, v.y, reg.points)) continue;
+      [v.x, v.y] = snapInside(v.x, v.y, reg.points);
+    }
   }
 
   _pct(ev) {
@@ -727,7 +785,7 @@ class FloormapPanel extends HTMLElement {
       if (!reg?.area_id) continue;
       const placed = new Set(d.devices.map((x) => x.entity_id));
       const avail = (this._areaDevices[reg.area_id] || []).filter((x) => !placed.has(x.entity_id));
-      const pts = gridPlace(reg.rect, avail.length, d.aspect);
+      const pts = gridPlacePoly(reg.points, avail.length, d.aspect);
       avail.forEach((dev, i) => d.devices.push({ entity_id: dev.entity_id, region_id: reg.id, x: pts[i].x, y: pts[i].y }));
     }
     this._render();
@@ -795,8 +853,7 @@ class FloormapPanel extends HTMLElement {
       const switched = region.id !== this._sel;
       if (switched) this._sel = region.id;
       this._track(ev, (p) => {
-        const r = region.rect;
-        dv.x = clamp(p.x, r.x, r.x + r.w); dv.y = clamp(p.y, r.y, r.y + r.h);
+        [dv.x, dv.y] = snapInside(p.x, p.y, region.points);
         el.style.left = dv.x + "%"; el.style.top = dv.y + "%";
       }, async () => { if (switched) await this._loadDevices(); this._render(); });
     }));
@@ -815,14 +872,55 @@ class FloormapPanel extends HTMLElement {
       }));
       return;
     }
-    layer.querySelectorAll(".handle").forEach((hd) => hd.addEventListener("pointerdown", (ev) => {
+    const apply = (reg, pts) => {
+      if (!this._pointsOk(reg, pts)) { layer.querySelector(`.rect[data-rid="${reg.id}"]`)?.classList.add("bad"); return false; }
+      reg.points = pts; reg.rect = bbox(pts); this._decorateEditor(); return true;
+    };
+    const cur = () => d.regions.find((r) => r.id === this._sel);
+    // Add a corner: one wall becomes two walls on the same line.
+    layer.querySelectorAll(".handle[data-p]").forEach((hd) => hd.addEventListener("pointerdown", (ev) => {
       ev.stopPropagation(); ev.preventDefault();
-      const reg = d.regions.find((r) => r.id === this._sel), box = hd.parentElement;
+      const reg = cur(); reg.points = splitWall(reg.points, Number(hd.dataset.p), 0.2); this._render();
+    }));
+    // Move a wall sideways; if it shares a line with a neighbour it breaks off with a new perpendicular wall.
+    layer.querySelectorAll(".handle[data-w]").forEach((hd) => hd.addEventListener("pointerdown", (ev) => {
+      ev.stopPropagation(); ev.preventDefault();
+      const reg = cur(), i = Number(hd.dataset.w), orig = reg.points.map((q) => [q[0], q[1]]);
+      const k = wallAxis(orig, i), start = this._pct(ev);
+      const touched = [orig[i], orig[(i + 1) % orig.length]];
+      layer.classList.add("dragging");
+      let lastD = 0;
       this._track(ev, (p) => {
-        const next = resizeCorner(reg.rect, hd.dataset.corner, p.x, p.y);
-        if (anyOverlap(next, d.regions, reg.id)) { box.classList.add("bad"); return; }
-        box.classList.remove("bad");
-        reg.rect = next; this._placeBox(box, next); this._clampDevices(reg);
+        const dd = p[k === 1 ? "y" : "x"] - start[k === 1 ? "y" : "x"];
+        const moved = moveWall(orig, i, dd);
+        const box = layer.querySelector(`.rect[data-rid="${reg.id}"]`);
+        if (!this._pointsOk(reg, moved)) { box?.classList.add("bad"); return; }
+        box?.classList.remove("bad");
+        lastD = dd; reg.points = moved; this._syncPoly(reg);
+      }, () => {
+        if (Math.abs(lastD) < 0.3) reg.points = orig;                    // just a tap: leave the room alone
+        else {
+          const shifted = touched.map((q) => { const c = [q[0], q[1]]; c[k] += lastD; return c; });
+          const merged = mergeStraight(tidyWalls(reg.points), [...touched, ...shifted]);
+          if (this._pointsOk(reg, merged)) reg.points = merged;
+        }
+        reg.rect = bbox(reg.points); this._keepDevicesInside(reg); this._render();
+      });
+    }));
+    // Slide a straight-through corner along its wall; double-click removes it.
+    this._lastTap = this._lastTap || { t: 0, i: -1 };
+    layer.querySelectorAll(".handle[data-v]").forEach((hd) => hd.addEventListener("pointerdown", (ev) => {
+      ev.stopPropagation(); ev.preventDefault();
+      const reg = cur(), idx = Number(hd.dataset.v), now = Date.now();
+      if (now - this._lastTap.t < 400 && this._lastTap.i === idx) {
+        this._lastTap = { t: 0, i: -1 };
+        reg.points = reg.points.filter((_, q) => q !== idx); reg.rect = bbox(reg.points); this._render(); return;
+      }
+      this._lastTap = { t: now, i: idx };
+      const horizontal = reg.points[idx][1] === reg.points[(idx + 1) % reg.points.length][1];
+      this._track(ev, (p) => {
+        const next = slideCorner(reg.points, idx, horizontal ? p.x : p.y);
+        if (this._pointsOk(reg, next)) { reg.points = next; this._syncPoly(reg); }
       }, () => this._render());
     }));
     layer.querySelectorAll(".rect").forEach((box) => box.addEventListener("pointerdown", (ev) => {
@@ -831,14 +929,15 @@ class FloormapPanel extends HTMLElement {
       const reg = d.regions.find((r) => r.id === box.dataset.rid);
       if (this._sel !== reg.id) { this._sel = reg.id; this._pop = reg.area_id ? null : reg.id; this._render(); return; }
       ev.preventDefault();
-      const start = this._pct(ev), orig = { ...reg.rect };
+      const start = this._pct(ev), orig = reg.points.map((q) => [q[0], q[1]]), ob = bbox(orig);
       this._track(ev, (p) => {
-        const next = clampRect({ ...orig, x: orig.x + p.x - start.x, y: orig.y + p.y - start.y });
-        if (anyOverlap(next, d.regions, reg.id)) { box.classList.add("bad"); return; }
+        const dx = clamp(p.x - start.x, -ob.x, 100 - ob.x - ob.w), dy = clamp(p.y - start.y, -ob.y, 100 - ob.y - ob.h);
+        const next = orig.map((q) => [q[0] + dx, q[1] + dy]);
+        if (anyOverlapPoly(next, d.regions, reg.id)) { box.classList.add("bad"); return; }
         box.classList.remove("bad");
-        const dx = next.x - reg.rect.x, dy = next.y - reg.rect.y;
-        reg.rect = next; this._placeBox(box, next);
-        d.devices.filter((v) => v.region_id === reg.id).forEach((v) => { v.x += dx; v.y += dy; });
+        const mx = next[0][0] - reg.points[0][0], my = next[0][1] - reg.points[0][1];
+        reg.points = next; this._syncPoly(reg);
+        d.devices.filter((v) => v.region_id === reg.id).forEach((v) => { v.x += mx; v.y += my; });
       }, () => this._render());
     }));
     // Draw a new room on empty space (mouse drag, or touch tap / drag).
@@ -847,7 +946,7 @@ class FloormapPanel extends HTMLElement {
       ev.preventDefault();
       const p0 = this._pct(ev), touch = ev.pointerType === "touch";
       const ghost = document.createElement("div");
-      ghost.className = "rect"; layer.appendChild(ghost);
+      ghost.className = "rect ghostbox"; layer.appendChild(ghost);
       let cur = null;
       this._track(ev, (p) => {
         cur = rectFromPoints(p0.x, p0.y, p.x, p.y);
@@ -860,7 +959,7 @@ class FloormapPanel extends HTMLElement {
         if (!rect) { this._sel = null; this._pop = null; this._render(); return; }
         if (anyOverlap(rect, d.regions)) { this._say("Rooms can't overlap"); this._render(); return; }
         const id = `r${Date.now().toString(36)}`;
-        d.regions.push({ id, area_id: null, label: "", rect });
+        d.regions.push({ id, area_id: null, label: "", rect, points: rectPoints(rect) });
         this._sel = id;
         if (this._armedArea) await this._assignArea(id, this._armedArea);
         else { this._pop = id; this._render(); }
@@ -873,7 +972,7 @@ class FloormapPanel extends HTMLElement {
   }
   _clampDevices(reg) {
     this._draft.devices.filter((v) => v.region_id === reg.id).forEach((v) => {
-      v.x = clamp(v.x, reg.rect.x, reg.rect.x + reg.rect.w); v.y = clamp(v.y, reg.rect.y, reg.rect.y + reg.rect.h);
+      if (!pointInPoly(v.x, v.y, reg.points)) [v.x, v.y] = snapInside(v.x, v.y, reg.points);
     });
   }
 
@@ -908,7 +1007,7 @@ class FloormapPanel extends HTMLElement {
       const cv = this.shadowRoot.getElementById("canvas").getBoundingClientRect();
       if (e.clientX < cv.left || e.clientX > cv.right || e.clientY < cv.top || e.clientY > cv.bottom) return;
       const p = this._pct(e), reg = this._draft.regions.find((r) => r.id === this._sel);
-      if (!reg || !pointInRect(p.x, p.y, reg.rect)) { this._say("Drop the device inside its room"); return; }
+      if (!reg || !pointInPoly(p.x, p.y, reg.points)) { this._say("Drop the device inside its room"); return; }
       this._draft.devices.push({ entity_id: chip.dataset.eid, region_id: reg.id, x: p.x, y: p.y });
       this._armedDev = null;
       this._render();
@@ -924,7 +1023,7 @@ class FloormapPanel extends HTMLElement {
       ...(d.id ? { id: d.id } : {}),
       name: d.name.trim(), image: d.image, image_theme: d.image_theme, alt_image: d.alt_image, dark_tune: d.dark_tune, aspect: d.aspect,
       sidebar: { show: d.sidebar.show, title: d.sidebar.title || d.name.trim(), icon: d.sidebar.icon || "mdi:floor-plan" },
-      regions: d.regions.map((r) => ({ id: r.id, area_id: r.area_id, label: r.label || "", rect: r.rect })),
+      regions: d.regions.map((r) => ({ id: r.id, area_id: r.area_id, label: r.label || "", rect: bbox(r.points), points: r.points })),
       devices: d.devices,
     };
     try {

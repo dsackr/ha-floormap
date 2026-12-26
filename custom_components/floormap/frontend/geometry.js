@@ -15,7 +15,7 @@ export function overlaps(a, b) {
 }
 
 export function anyOverlap(rect, regions, ignoreId) {
-  return regions.some((r) => r.id !== ignoreId && overlaps(rect, r.rect));
+  return anyOverlapPoly(rectPoints(rect), regions, ignoreId);
 }
 
 export function rectFromPoints(x1, y1, x2, y2) {
@@ -128,4 +128,247 @@ export function gridPlace(rect, n, aspect = 1) {
     });
   }
   return pts;
+}
+
+// ---------- polygon rooms ----------
+// A room is a simple polygon: [[x, y], ...] in percent. Rectangles are 4-point polygons.
+export const rectPoints = (r) => [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
+export const regionPoints = (reg) => (reg.points && reg.points.length >= 3 ? reg.points : rectPoints(reg.rect));
+
+export function bbox(pts) {
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+// Boundary counts as inside.
+export function pointInPoly(px, py, pts) {
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
+    if (Math.abs(cross(pts[j], pts[i], [px, py])) < 1e-9
+      && px >= Math.min(pts[i][0], pts[j][0]) - EPS && px <= Math.max(pts[i][0], pts[j][0]) + EPS
+      && py >= Math.min(pts[i][1], pts[j][1]) - EPS && py <= Math.max(pts[i][1], pts[j][1]) + EPS) return true;
+  }
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function strictlyInside(px, py, pts) {
+  if (!pointInPoly(px, py, pts)) return false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
+    if (Math.abs(cross(pts[j], pts[i], [px, py])) < 1e-7
+      && px >= Math.min(pts[i][0], pts[j][0]) - EPS && px <= Math.max(pts[i][0], pts[j][0]) + EPS
+      && py >= Math.min(pts[i][1], pts[j][1]) - EPS && py <= Math.max(pts[i][1], pts[j][1]) + EPS) return false;
+  }
+  return true;
+}
+
+// Segments cross at a point interior to both.
+function properCross(a, b, c, d) {
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS)) && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS));
+}
+
+const edges = (pts) => pts.map((p, i) => [p, pts[(i + 1) % pts.length]]);
+
+// No two edges cross and no vertex repeats: a usable room outline.
+export function isSimple(pts) {
+  if (pts.length < 3) return false;
+  const e = edges(pts);
+  for (let i = 0; i < e.length; i += 1) {
+    for (let j = i + 1; j < e.length; j += 1) {
+      const adjacent = j === i + 1 || (i === 0 && j === e.length - 1);
+      if (!adjacent && (properCross(...e[i], ...e[j]))) return false;
+    }
+  }
+  const area = pts.reduce((s, p, i) => s + (p[0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * p[1]), 0) / 2;
+  return Math.abs(area) > 0.5;
+}
+
+// True when two polygons share area (touching edges/corners is fine).
+export function polysOverlap(a, b) {
+  const ba = bbox(a);
+  const bb = bbox(b);
+  if (!overlaps(ba, bb)) return false;
+  for (const [p, q] of edges(a)) for (const [r, s] of edges(b)) if (properCross(p, q, r, s)) return true;
+  const probes = (pts) => [centroid(pts), ...pts, ...edges(pts).map(([p, q]) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])];
+  return probes(a).some((p) => strictlyInside(p[0], p[1], b)) || probes(b).some((p) => strictlyInside(p[0], p[1], a));
+}
+
+export function anyOverlapPoly(pts, regions, ignoreId) {
+  return regions.some((r) => r.id !== ignoreId && polysOverlap(pts, regionPoints(r)));
+}
+
+export function centroid(pts) {
+  let a = 0; let cx = 0; let cy = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[(i + 1) % pts.length];
+    const f = x0 * y1 - x1 * y0;
+    a += f; cx += (x0 + x1) * f; cy += (y0 + y1) * f;
+  }
+  if (Math.abs(a) < 1e-9) { const b = bbox(pts); return [b.x + b.w / 2, b.y + b.h / 2]; }
+  const c = [cx / (3 * a), cy / (3 * a)];
+  if (pointInPoly(c[0], c[1], pts)) return c;
+  // Concave: fall back to the widest horizontal span through the middle.
+  const b = bbox(pts);
+  let best = null;
+  for (let k = 1; k < 20; k += 1) {
+    const y = b.y + (b.h * k) / 20;
+    const xs = [];
+    for (const [p, q] of edges(pts)) {
+      if ((p[1] > y) !== (q[1] > y)) xs.push(p[0] + ((y - p[1]) * (q[0] - p[0])) / (q[1] - p[1]));
+    }
+    xs.sort((m, n) => m - n);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      if (!best || xs[i + 1] - xs[i] > best.w) best = { w: xs[i + 1] - xs[i], x: (xs[i] + xs[i + 1]) / 2, y };
+    }
+  }
+  return best ? [best.x, best.y] : c;
+}
+
+// Closest point to (px, py) that lies inside the polygon.
+export function snapInside(px, py, pts) {
+  if (pointInPoly(px, py, pts)) return [px, py];
+  let best = null;
+  for (const [p, q] of edges(pts)) {
+    const dx = q[0] - p[0];
+    const dy = q[1] - p[1];
+    const t = clamp(((px - p[0]) * dx + (py - p[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    const c = [p[0] + t * dx, p[1] + t * dy];
+    const d = (c[0] - px) ** 2 + (c[1] - py) ** 2;
+    if (!best || d < best.d) best = { c, d };
+  }
+  const [cx, cy] = centroid(pts);
+  // Nudge a hair toward the middle so it is not exactly on the border.
+  return [best.c[0] + (cx - best.c[0]) * 0.02, best.c[1] + (cy - best.c[1]) * 0.02];
+}
+
+// Spread n devices inside a polygon room.
+export function gridPlacePoly(pts, n, aspect = 1) {
+  if (n <= 0) return [];
+  const b = bbox(pts);
+  for (let m = n; m < n * 40 + 40; m = Math.ceil(m * 1.4) + 1) {
+    const cand = gridPlace(b, m, aspect).filter((p) => pointInPoly(p.x, p.y, pts));
+    if (cand.length >= n) {
+      return Array.from({ length: n }, (_, i) => cand[Math.floor((i * cand.length) / n)]);
+    }
+  }
+  const [cx, cy] = centroid(pts);
+  return Array.from({ length: n }, () => ({ x: cx, y: cy }));
+}
+
+// ---------- wall editing (rooms are made of straight, axis-aligned walls) ----------
+const same = (a, b) => Math.abs(a - b) < 1e-6;
+
+// Which coordinate a wall's position is measured on: a horizontal wall moves in y (1), a vertical one in x (0).
+export function wallAxis(pts, i) {
+  const a = pts[i];
+  const b = pts[(i + 1) % pts.length];
+  if (same(a[1], b[1])) return 1;
+  if (same(a[0], b[0])) return 0;
+  return -1; // slanted wall: not movable
+}
+
+// A point in the middle of a straight wall (both neighbours on the same line): it can slide along it.
+export function slidable(pts, i) {
+  const n = pts.length;
+  const p = pts[(i + n - 1) % n];
+  const q = pts[i];
+  const r = pts[(i + 1) % n];
+  return (same(p[0], q[0]) && same(q[0], r[0])) || (same(p[1], q[1]) && same(q[1], r[1]));
+}
+
+export function splitWall(pts, i, t = 0.25) {
+  const a = pts[i];
+  const b = pts[(i + 1) % pts.length];
+  const next = pts.map((p) => [p[0], p[1]]);
+  next.splice(i + 1, 0, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  return next;
+}
+
+// Move wall i sideways by d. A wall that shares a straight line with its neighbour
+// splits off: the old corner stays and a new perpendicular wall appears.
+export function moveWall(pts, i, d) {
+  const n = pts.length;
+  const k = wallAxis(pts, i);
+  if (k < 0) return pts;
+  const a = i;
+  const b = (i + 1) % n;
+  const prev = pts[(a + n - 1) % n];
+  const next = pts[(b + 1) % n];
+  const prevStraight = same(prev[k], pts[a][k]);
+  const nextStraight = same(next[k], pts[b][k]);
+  const lo = Math.min(...pts.map((p) => p[k]));
+  const dd = clamp(d, -pts[a][k], 100 - pts[a][k]);
+  void lo;
+  const moved = (p) => { const q = [p[0], p[1]]; q[k] += dd; return q; };
+  const out = [];
+  pts.forEach((p, j) => {
+    if (j === a) { if (prevStraight) out.push([p[0], p[1]]); out.push(moved(p)); }
+    else if (j === b) { out.push(moved(p)); if (nextStraight) out.push([p[0], p[1]]); }
+    else out.push([p[0], p[1]]);
+  });
+  return out;
+}
+
+// Drop zero-length walls, and merge corners that have become straight again.
+export function tidyWalls(pts) {
+  let out = pts.map((p) => [p[0], p[1]]);
+  let changed = true;
+  while (changed && out.length > 3) {
+    changed = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const nxt = out[(i + 1) % out.length];
+      if (same(out[i][0], nxt[0]) && same(out[i][1], nxt[1])) { out.splice(i, 1); changed = true; break; }
+    }
+  }
+  // Remove "spike" corners that double back on themselves (zero-width jogs).
+  changed = true;
+  while (changed && out.length > 4) {
+    changed = false;
+    for (let i = 0; i < out.length; i += 1) {
+      const p = out[(i + out.length - 1) % out.length];
+      const q = out[i];
+      const r = out[(i + 1) % out.length];
+      const straight = (same(p[0], q[0]) && same(q[0], r[0])) || (same(p[1], q[1]) && same(q[1], r[1]));
+      const back = straight && ((p[0] - q[0]) * (r[0] - q[0]) + (p[1] - q[1]) * (r[1] - q[1]) > 0);
+      if (back) { out.splice(i, 1); changed = true; break; }
+    }
+  }
+  return out;
+}
+
+// Merge straight-through corners that were only left over from a wall move (the touched coordinates).
+export function mergeStraight(pts, touched) {
+  const out = pts.map((p) => [p[0], p[1]]);
+  for (let i = out.length - 1; i >= 0 && out.length > 4; i -= 1) {
+    if (!touched.some((t) => same(t[0], out[i][0]) && same(t[1], out[i][1]))) continue;
+    if (slidable(out, i)) out.splice(i, 1);
+  }
+  return out;
+}
+
+// Slide a straight-through corner along its wall, staying between its neighbours.
+export function slideCorner(pts, i, v) {
+  const n = pts.length;
+  const p = pts[(i + n - 1) % n];
+  const r = pts[(i + 1) % n];
+  const k = same(p[0], pts[i][0]) && same(pts[i][0], r[0]) ? 1 : 0; // vertical line slides in y
+  const lo = Math.min(p[k], r[k]) + 0.5;
+  const hi = Math.max(p[k], r[k]) - 0.5;
+  const next = pts.map((q) => [q[0], q[1]]);
+  next[i][k] = clamp(v, lo, hi);
+  return next;
 }

@@ -89,3 +89,36 @@ def test_image_theme_and_legacy_dark_image():
     assert legacy["alt_image"] == "c" * 32 + ".jpg"
     with pytest.raises(model.MapError):
         model.validate_map(base(image_theme="sepia"))
+
+
+def test_polygon_room_with_notch():
+    regions = base()["regions"]
+    # L-shaped room wraps around the notch where a second room sits.
+    regions[0]["points"] = [[0, 0], [50, 0], [50, 20], [30, 20], [30, 50], [0, 50]]
+    regions[1]["rect"] = {"x": 30, "y": 20, "w": 20, "h": 30}
+    out = model.validate_map(base(regions=regions))
+    assert out["regions"][0]["rect"] == {"x": 0, "y": 0, "w": 50, "h": 50}
+    assert len(out["regions"][0]["points"]) == 6
+
+
+def test_polygon_overlap_and_self_crossing_rejected():
+    regions = base()["regions"]
+    regions[0]["points"] = [[0, 0], [50, 0], [50, 20], [30, 20], [30, 50], [0, 50]]
+    regions[1]["rect"] = {"x": 25, "y": 25, "w": 20, "h": 20}
+    with pytest.raises(model.MapError):
+        model.validate_map(base(regions=regions))
+    regions = base()["regions"]
+    regions[0]["points"] = [[0, 0], [10, 10], [10, 0], [0, 10]]
+    with pytest.raises(model.MapError):
+        model.validate_map(base(regions=regions))
+
+
+def test_device_must_be_inside_polygon():
+    regions = base()["regions"]
+    regions[0]["points"] = [[0, 0], [50, 0], [50, 20], [30, 20], [30, 50], [0, 50]]
+    regions[1]["rect"] = {"x": 30, "y": 20, "w": 20, "h": 30}
+    bad = base(regions=regions, devices=[{"entity_id": "light.x", "region_id": "r1", "x": 40, "y": 40}])
+    with pytest.raises(model.MapError):
+        model.validate_map(bad)
+    ok = base(regions=regions, devices=[{"entity_id": "light.x", "region_id": "r1", "x": 10, "y": 40}])
+    assert model.validate_map(ok)["devices"]
