@@ -101,3 +101,15 @@ test("wall editing: slide a corner along a straight wall", () => {
   assert.equal(s[1][0], 40);
   assert.equal(s[1][1], 10);
 });
+
+test("layoutRooms packs rooms without overlap inside the canvas", () => {
+  for (const n of [1, 2, 5, 13, 30]) {
+    const weights = Array.from({ length: n }, (_, i) => 1 + (i % 4));
+    const rects = g.layoutRooms(weights, 1.6);
+    assert.equal(rects.length, n);
+    rects.forEach((r, i) => {
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= 100.01 && r.y + r.h <= 100.01 && r.w > 2 && r.h > 2, `rect ${i}`);
+      rects.slice(i + 1).forEach((o) => assert.equal(g.overlaps(r, o), false));
+    });
+  }
+});

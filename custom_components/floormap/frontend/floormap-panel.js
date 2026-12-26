@@ -1,6 +1,6 @@
 import {
   actionFor, anyOverlap, anyOverlapPoly, bbox, centroid, clamp, clampRect, darkFilter, defaultSquare, domainOf,
-  gridPlacePoly, isOn, isSimple, mergeStraight, moveWall, pointInPoly, rectFromPoints, rectPoints, regionPoints,
+  gridPlacePoly, isOn, layoutRooms, isSimple, mergeStraight, moveWall, pointInPoly, rectFromPoints, rectPoints, regionPoints,
   slidable, slideCorner, snapInside, splitWall, tidyWalls, wallAxis,
   toggleService, zoomTransform,
 } from "./geometry.js";
@@ -28,6 +28,8 @@ button.btn:disabled{opacity:.5;cursor:default}
 .muted{color:var(--secondary-text-color);font-size:13px}
 .stage{position:relative;width:min(100%,calc((100vh - 170px)*var(--asp,1)));margin:0 auto;overflow:hidden;background:var(--card-background-color);border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .plane{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;transition:transform .45s ease}
+.outlines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.outlines polygon{fill:var(--secondary-background-color,#eee);fill-opacity:.55;stroke:var(--primary-text-color,#333);stroke-opacity:.55;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .plane img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none}
 .region{position:absolute;cursor:pointer;transition:background .2s}
 .region:hover{background:rgba(3,169,244,.22)}
@@ -245,11 +247,17 @@ class FloormapPanel extends HTMLElement {
       ? `<button class="btn secondary" data-act="edit" data-id="${esc(m.id)}">Edit</button>` : "";
     const back = this._mapId ? "" : `<button class="btn secondary" data-act="manager">All maps</button>`;
     return this._frame(m.name, back + actions, `<div class="page">
-      <div class="stage" style="aspect-ratio:${m.aspect};--asp:${m.aspect}">
-        <div class="plane"><img alt="Floor plan" src="${url}" style="${filter}">${regions}${devs}</div>
+      <div class="stage ${m.show_rooms ? "rooms" : ""}" style="aspect-ratio:${m.aspect};--asp:${m.aspect}">
+        <div class="plane"><img alt="Floor plan" src="${url}" style="${filter}">${m.show_rooms ? this._outlinesSvg(m) : ""}${regions}${devs}</div>
         ${this._zoom ? `<button class="btn back" data-act="zoomout">← Whole map</button>` : ""}
       </div></div>
       ${this._dialogHtml()}`);
+  }
+
+  // Visible room outlines for floor plans that have no picture of their own.
+  _outlinesSvg(m) {
+    const polys = m.regions.map((r) => `<polygon points="${regionPoints(r).map((p) => p.join(",")).join(" ")}"></polygon>`).join("");
+    return `<svg class="outlines" viewBox="0 0 100 100" preserveAspectRatio="none">${polys}</svg>`;
   }
 
   // Position/shape of a room: its bounding box, clipped to the room's outline.
@@ -430,7 +438,7 @@ class FloormapPanel extends HTMLElement {
     this._areas = await this._hass.callWS({ type: "floormap/list_areas" });
     this._areaDevices = {};
     this._draft = map || {
-      name: "My home", image: null, image_theme: "light", alt_image: null, dark_tune: 50, aspect: 1,
+      name: "My home", show_rooms: false, image: null, image_theme: "light", alt_image: null, dark_tune: 50, aspect: 1,
       sidebar: { show: true, title: "", icon: "mdi:floor-plan" }, regions: [], devices: [],
     };
     if (this._draft.dark_image && !this._draft.alt_image) this._draft.alt_image = this._draft.dark_image;
@@ -514,7 +522,11 @@ class FloormapPanel extends HTMLElement {
       return { main: `<label class="drop" id="drop"><input type="file" id="fileMain" hidden accept="image/png,image/jpeg,image/webp,image/gif">
         <div class="big">Upload your floor plan</div>
         <div class="muted">Drag an image here, or click to choose a file (PNG, JPG, WebP)</div></label>
-        <div class="muted" style="margin-top:12px">Any picture of your layout works: a builder's plan, a sketch, a screenshot.</div>`, side: "" };
+        <div class="muted" style="margin-top:12px">Any picture of your layout works: a builder's plan, a sketch, a screenshot.</div>
+        <div class="card" style="margin-top:16px"><strong>No floor plan? Build one.</strong>
+          <div class="muted">Floormap lays out your Home Assistant areas as rooms. Then drag and reshape them into your floor plan.</div>
+          <div class="row"><select id="bShape"><option value="wide">Wide canvas</option><option value="square">Square canvas</option><option value="tall">Tall canvas</option></select>
+          <button class="btn" data-act="buildfp">Build from my areas</button></div></div>`, side: "" };
     }
     const genTheme = d.image_theme === "light" ? "dark" : "light";
     const prevGenerated = this._prev !== d.image_theme && !d.alt_image;
@@ -547,7 +559,7 @@ class FloormapPanel extends HTMLElement {
         <span class="dot ${r.area_id ? "ok" : "warn"}"></span><span style="flex:1">${esc(r.label || "Unnamed room")}<span class="muted"> ${r.area_id ? "· " + esc(this._areaName(r.area_id)) : "· no area yet"}</span></span>
         <button class="icon sm" title="Delete room" data-act="delroom" data-id="${esc(r.id)}">✕</button></div>`).join("");
     return {
-      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square. Select a room to reshape it: drag a wall's bar to move the wall, tap a + to add a corner (then pull part of the wall out), double-click a corner dot to remove it.</span></div>`}${canvas}`,
+      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.show_rooms && d.regions.length ? "Drag a room to move it, drag the bars on its edges to resize it. Press Next when the layout looks right." : d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square. Select a room to reshape it: drag a wall's bar to move the wall, tap a + to add a corner (then pull part of the wall out), double-click a corner dot to remove it.</span></div>`}${canvas}`,
       side: `<div class="card"><strong>1. Outline each room</strong>
           <div class="muted">Drag a box around a room. Rooms can't overlap. Pick which Home Assistant area it is right after you draw it.</div></div>
         <div class="card"><strong>Or start from an area</strong><div class="muted">Tap one, then draw its room:</div><div class="tray">${chips}</div>
@@ -590,6 +602,7 @@ class FloormapPanel extends HTMLElement {
         <h3 style="margin:0">Almost done</h3>
         <div class="muted">${d.regions.length} room${d.regions.length === 1 ? "" : "s"}, ${d.devices.length} device${d.devices.length === 1 ? "" : "s"} placed.${unassigned ? ` <strong>${unassigned} room${unassigned === 1 ? " has" : "s have"} no area.</strong>` : ""}</div>
         <label>Map name<input type="text" id="mapName" value="${esc(d.name)}"></label>
+        <label class="row" style="flex-direction:row"><input type="checkbox" id="showRooms" ${d.show_rooms ? "checked" : ""}> Draw room outlines and names on the map</label>
         <label class="row" style="flex-direction:row"><input type="checkbox" id="sbShow" ${d.sidebar.show ? "checked" : ""}> Show in the sidebar</label>
         <label>Sidebar title<input type="text" id="sbTitle" value="${esc(d.sidebar.title)}" placeholder="${esc(d.name)}"></label>
         <label>Sidebar icon<input type="text" id="sbIcon" value="${esc(d.sidebar.icon)}" placeholder="mdi:floor-plan"></label>
@@ -687,6 +700,7 @@ class FloormapPanel extends HTMLElement {
     $("sbTitle")?.addEventListener("input", (e) => (d.sidebar.title = e.target.value));
     $("sbIcon")?.addEventListener("input", (e) => (d.sidebar.icon = e.target.value));
     $("sbShow")?.addEventListener("change", (e) => (d.sidebar.show = e.target.checked));
+    $("showRooms")?.addEventListener("change", (e) => (d.show_rooms = e.target.checked));
     $("tune")?.addEventListener("input", (e) => { d.dark_tune = Number(e.target.value); this._retune(); });
     $("fileMain")?.addEventListener("change", (e) => this._upload(e.target.files[0], false));
     $("fileAlt")?.addEventListener("change", (e) => this._upload(e.target.files[0], true));
@@ -724,12 +738,38 @@ class FloormapPanel extends HTMLElement {
           if (a) await this._assignArea(this._pop, a.area_id);
           break;
         }
+        case "buildfp": await this._buildFromAreas($("bShape")?.value || "wide"); break;
         case "popdone": this._pop = null; this._render(); break;
         case "popdel": this._removeRegion(this._pop); break;
         case "autoplace": this._autoPlace([this._sel]); break;
         case "autoplaceall": this._autoPlace(d.regions.map((r) => r.id)); break;
       }
     };
+  }
+
+  // Make a blank canvas and lay every area that has devices out as a room.
+  async _buildFromAreas(shape) {
+    const [w, h] = shape === "square" ? [1200, 1200] : shape === "tall" ? [1000, 1600] : [1600, 1000];
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d");
+    g.fillStyle = "#f4f5f7"; g.fillRect(0, 0, w, h);
+    g.strokeStyle = "#e1e4e8"; g.lineWidth = 1;
+    for (let x = 0; x <= w; x += 50) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    for (let y = 0; y <= h; y += 50) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    await this._upload(new File([blob], "canvas.png", { type: "image/png" }), false);
+    const d = this._draft;
+    if (!d.image) return;
+    d.image_theme = "light"; d.show_rooms = true; this._prev = "dark";
+    await Promise.all(this._areas.map((a) => this._ensureDevices(a.area_id)));
+    const withDev = this._areas.filter((a) => (this._areaDevices[a.area_id] || []).length);
+    const rects = layoutRooms(withDev.map((a) => 1 + Math.sqrt(this._areaDevices[a.area_id].length)), d.aspect);
+    d.regions = withDev.map((a, i) => ({ id: `r${i.toString(36)}${Date.now().toString(36)}`, area_id: a.area_id, label: a.name, rect: rects[i], points: rectPoints(rects[i]) }));
+    d.devices = [];
+    const left = this._areas.length - withDev.length;
+    this._step = 2; this._sel = null;
+    this._say(withDev.length ? `Laid out ${withDev.length} room${withDev.length === 1 ? "" : "s"}${left ? `; ${left} area${left === 1 ? " has" : "s have"} no devices (add them below if you like)` : ""}. Drag to move, use the bars to resize.` : "None of your areas have devices yet. Draw rooms yourself, or assign devices to areas first.");
+    await this._enterStep();
   }
 
   async _enterStep() {
@@ -927,10 +967,11 @@ class FloormapPanel extends HTMLElement {
       if (ev.target.closest(".handle")) return;
       ev.stopPropagation();
       const reg = d.regions.find((r) => r.id === box.dataset.rid);
-      if (this._sel !== reg.id) { this._sel = reg.id; this._pop = reg.area_id ? null : reg.id; this._render(); return; }
+      if (this._sel !== reg.id) { this._sel = reg.id; this._pop = reg.area_id ? null : reg.id; this._decorateEditor(); }  // select, and let the same gesture drag it
       ev.preventDefault();
       const start = this._pct(ev), orig = reg.points.map((q) => [q[0], q[1]]), ob = bbox(orig);
       this._track(ev, (p) => {
+        const box = layer.querySelector(`.rect[data-rid="${reg.id}"]`);
         const dx = clamp(p.x - start.x, -ob.x, 100 - ob.x - ob.w), dy = clamp(p.y - start.y, -ob.y, 100 - ob.y - ob.h);
         const next = orig.map((q) => [q[0] + dx, q[1] + dy]);
         if (anyOverlapPoly(next, d.regions, reg.id)) { box.classList.add("bad"); return; }
@@ -1021,7 +1062,7 @@ class FloormapPanel extends HTMLElement {
     if (!d.image) { this._say("Upload a floor plan image"); return; }
     const payload = {
       ...(d.id ? { id: d.id } : {}),
-      name: d.name.trim(), image: d.image, image_theme: d.image_theme, alt_image: d.alt_image, dark_tune: d.dark_tune, aspect: d.aspect,
+      name: d.name.trim(), image: d.image, image_theme: d.image_theme, alt_image: d.alt_image, dark_tune: d.dark_tune, show_rooms: !!d.show_rooms, aspect: d.aspect,
       sidebar: { show: d.sidebar.show, title: d.sidebar.title || d.name.trim(), icon: d.sidebar.icon || "mdi:floor-plan" },
       regions: d.regions.map((r) => ({ id: r.id, area_id: r.area_id, label: r.label || "", rect: bbox(r.points), points: r.points })),
       devices: d.devices,

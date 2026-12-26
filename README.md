@@ -21,7 +21,8 @@ Draw rooms on **your own floor plan image**, place devices where they really are
 
 1. **Install** from the Marketplace/HACS (see below), restart Home Assistant, then go to **Settings → Devices & services → Add integration → Floormap**.
 2. Open **Floormap** in the sidebar (admins only) and press **New map**.
-3. **Floor plan**: upload one picture. Floormap works out whether it is a light or dark plan and generates the other theme; tweak the brightness or upload your own.
+3. **No floor plan image?** Choose **Build from my areas** instead: Floormap lays your Home Assistant areas out as rooms and you drag and resize them into shape.
+4. **Floor plan**: upload one picture. Floormap works out whether it is a light or dark plan and generates the other theme; tweak the brightness or upload your own.
 4. **Rooms**: drag a box around each room (on a phone, tap to drop a square and drag its corners). Right after drawing, pick the Home Assistant area, or create a new one. Rooms cannot overlap. Rooms aren't limited to rectangles: select a room, tap a **+** on a wall to add a corner, then drag a wall's bar to move it. Pulling out only part of a wall creates a step, so you can trace L-shapes and nooks.
 5. **Devices**: pick a room, then drag its devices onto the plan, tap a device then tap the plan, or press **Spread these out for me** and nudge them afterwards.
 6. **Finish**: name it, choose the sidebar title and icon, and save. It shows up in the sidebar for everyone.

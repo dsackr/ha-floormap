@@ -122,3 +122,8 @@ def test_device_must_be_inside_polygon():
         model.validate_map(bad)
     ok = base(regions=regions, devices=[{"entity_id": "light.x", "region_id": "r1", "x": 10, "y": 40}])
     assert model.validate_map(ok)["devices"]
+
+
+def test_show_rooms_flag_round_trips():
+    assert model.validate_map(base())["show_rooms"] is False
+    assert model.validate_map(base(show_rooms=True))["show_rooms"] is True

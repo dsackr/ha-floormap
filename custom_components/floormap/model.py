@@ -236,6 +236,7 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
         "image_theme": theme,
         "alt_image": alt,
         "dark_tune": tune,
+        "show_rooms": bool(data.get("show_rooms", False)),
         "aspect": aspect,
         "sidebar": sidebar,
         "regions": regions,

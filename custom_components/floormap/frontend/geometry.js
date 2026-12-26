@@ -372,3 +372,28 @@ export function slideCorner(pts, i, v) {
   next[i][k] = clamp(v, lo, hi);
   return next;
 }
+
+// ---------- floor plan builder ----------
+// Lay out rooms (weights = relative size) as tidy rows on a canvas of the given aspect (width / height).
+export function layoutRooms(weights, aspect = 1.5, gap = 1.5) {
+  const n = weights.length;
+  if (!n) return [];
+  const rows = Math.max(1, Math.round(Math.sqrt(n / aspect)));
+  const per = Math.ceil(n / rows);
+  const order = weights.map((w, i) => i).sort((a, b) => weights[b] - weights[a]);
+  const out = new Array(n);
+  const rowCount = Math.ceil(n / per);
+  const h = (100 - gap * (rowCount + 1)) / rowCount;
+  for (let r = 0; r < rowCount; r += 1) {
+    const ids = order.slice(r * per, (r + 1) * per);
+    const total = ids.reduce((s, i) => s + weights[i], 0);
+    const avail = 100 - gap * (ids.length + 1);
+    let x = gap;
+    for (const i of ids) {
+      const w = (avail * weights[i]) / total;
+      out[i] = { x: +x.toFixed(2), y: +(gap + r * (h + gap)).toFixed(2), w: +w.toFixed(2), h: +h.toFixed(2) };
+      x += w + gap;
+    }
+  }
+  return out;
+}
