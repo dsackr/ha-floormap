@@ -29,16 +29,18 @@ button.btn:disabled{opacity:.5;cursor:default}
 .stage{position:relative;width:min(100%,calc((100vh - 170px)*var(--asp,1)));margin:0 auto;overflow:hidden;background:var(--card-background-color);border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .plane{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;transition:transform .45s ease}
 .outlines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.outlines polygon{fill:var(--secondary-background-color,#eee);fill-opacity:.55;stroke:var(--primary-text-color,#333);stroke-opacity:.55;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.outlines polygon{fill:var(--card-background-color,#fff);fill-opacity:1;stroke:var(--primary-text-color,#333);stroke-opacity:.8;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .plane img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none}
 .region{position:absolute;cursor:pointer;transition:background .2s}
-.region:hover{background:rgba(3,169,244,.22)}
-.region.lit{background:rgba(255,193,7,.18)}
+.region:hover{background:rgba(3,169,244,.08)}
 .region.active{pointer-events:none;background:transparent}
-.region .lbl{position:absolute;left:var(--lx,50%);top:var(--ly,50%);transform:translate(-50%,-50%);font-size:11px;font-weight:600;background:var(--card-background-color);color:var(--primary-text-color);padding:1px 6px;border-radius:8px;opacity:.85;pointer-events:none;white-space:nowrap}
-.dev{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--card-background-color);color:var(--state-icon-color,var(--secondary-text-color));box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;touch-action:manipulation;transform:scale(var(--k,1));transition:transform .45s ease;--mdc-icon-size:22px}
+.region .lbl{display:none;position:absolute;left:var(--lx,50%);top:var(--ly,50%);transform:translate(-50%,-50%);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--secondary-text-color);opacity:.8;pointer-events:none;white-space:nowrap}
+.stage.rooms .region .lbl{display:block}
+.dev{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;display:flex;align-items:center;justify-content:center;background:none;color:var(--state-icon-color,#44739e);filter:drop-shadow(0 0 2px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.35));cursor:pointer;touch-action:manipulation;transform:scale(var(--k,1));transition:transform .45s ease;--mdc-icon-size:26px}
 .dev.on{color:var(--state-light-on-color,var(--amber-color,#ffc107))}
-.dev.off{opacity:.9}
+.dev.off{opacity:1}
+.dev.alert{color:var(--error-color,#db4437)}
+.dev.locked{color:var(--disabled-text-color,#9e9e9e)}
 .dev.unavailable{opacity:.4}
 .dev.passive{pointer-events:none}
 .dev .nm{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:11px;white-space:nowrap;background:var(--card-background-color);padding:0 5px;border-radius:6px;margin-top:2px;pointer-events:none}
@@ -292,8 +294,8 @@ class FloormapPanel extends HTMLElement {
     plane.querySelectorAll(".dev").forEach((el) => {
       const mine = region && el.dataset.region === this._zoom;
       el.classList.toggle("passive", !mine);
-      el.style.display = mine ? "" : "none"; // overview stays clean: devices appear when you zoom in
-      el.style.setProperty("--k", region ? String(1 / s) : "0.6");
+      el.style.display = !region || mine ? "" : "none";
+      el.style.setProperty("--k", region ? String(1 / s) : "0.8");
       el.querySelector(".nm").hidden = !mine;
     });
     plane.querySelectorAll(".region .lbl").forEach((el) => {
@@ -307,7 +309,6 @@ class FloormapPanel extends HTMLElement {
   _refreshStates() {
     if (!this._hass || !this._map) return;
     const root = this.shadowRoot;
-    const litRegions = new Set();
     root.querySelectorAll(".dev").forEach((el) => {
       const s = this._stateOf(el.dataset.eid);
       const icon = el.querySelector("ha-state-icon");
@@ -316,9 +317,10 @@ class FloormapPanel extends HTMLElement {
       el.classList.toggle("on", !!on);
       el.classList.toggle("off", !on);
       el.classList.toggle("unavailable", !s || s.state === "unavailable");
-      if (on && ["light", "switch", "fan"].includes(domainOf(el.dataset.eid))) litRegions.add(el.dataset.region);
+      const dom = domainOf(el.dataset.eid);
+      el.classList.toggle("alert", !!s && dom === "lock" && s.state === "unlocked");
+      el.classList.toggle("locked", !!s && dom === "lock" && s.state === "locked");
     });
-    root.querySelectorAll(".region").forEach((el) => el.classList.toggle("lit", litRegions.has(el.dataset.region)));
   }
 
   // ---------- gestures ----------
@@ -752,10 +754,7 @@ class FloormapPanel extends HTMLElement {
     const [w, h] = shape === "square" ? [1200, 1200] : shape === "tall" ? [1000, 1600] : [1600, 1000];
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     const g = c.getContext("2d");
-    g.fillStyle = "#f4f5f7"; g.fillRect(0, 0, w, h);
-    g.strokeStyle = "#e1e4e8"; g.lineWidth = 1;
-    for (let x = 0; x <= w; x += 50) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
-    for (let y = 0; y <= h; y += 50) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    g.fillStyle = "#ffffff"; g.fillRect(0, 0, w, h);
     const blob = await new Promise((r) => c.toBlob(r, "image/png"));
     await this._upload(new File([blob], "canvas.png", { type: "image/png" }), false);
     const d = this._draft;
@@ -824,7 +823,7 @@ class FloormapPanel extends HTMLElement {
       const reg = d.regions.find((r) => r.id === id);
       if (!reg?.area_id) continue;
       const placed = new Set(d.devices.map((x) => x.entity_id));
-      const avail = (this._areaDevices[reg.area_id] || []).filter((x) => !placed.has(x.entity_id));
+      const avail = (this._areaDevices[reg.area_id] || []).filter((x) => !placed.has(x.entity_id) && !/^(sensor|binary_sensor)\./.test(x.entity_id));
       const pts = gridPlacePoly(reg.points, avail.length, d.aspect);
       avail.forEach((dev, i) => d.devices.push({ entity_id: dev.entity_id, region_id: reg.id, x: pts[i].x, y: pts[i].y }));
     }
