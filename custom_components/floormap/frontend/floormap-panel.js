@@ -262,7 +262,7 @@ class FloormapPanel extends HTMLElement {
     plane.querySelectorAll(".dev").forEach((el) => {
       const mine = region && el.dataset.region === this._zoom;
       el.classList.toggle("passive", !mine);
-      el.style.display = !region || mine ? "" : "none";
+      el.style.display = mine ? "" : "none"; // overview stays clean: devices appear when you zoom in
       el.style.setProperty("--k", region ? String(1 / s) : "0.6");
       el.querySelector(".nm").hidden = !mine;
     });
