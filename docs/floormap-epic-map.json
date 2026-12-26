@@ -1,0 +1,849 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 4,
+  "epic": {
+    "id": "epic-ha-floormap",
+    "title": "HA Floormap: set up and use an interactive floor plan",
+    "outcome": "A Home Assistant user installs ha-floormap from HACS, uploads a floor plan, marks rooms and places devices in minutes, saves it to the sidebar, and controls the house by tapping rooms and devices on the map in light or dark mode.",
+    "repo": "dsackr/ha-floormap"
+  },
+  "approval": {
+    "required": true,
+    "state": "approved"
+  },
+  "lanes": [
+    {
+      "id": "slice-1",
+      "name": "HA Integration: storage, API, sidebar",
+      "kind": "slice"
+    },
+    {
+      "id": "slice-2",
+      "name": "Setup Editor",
+      "kind": "slice"
+    },
+    {
+      "id": "slice-3",
+      "name": "Floormap Viewer",
+      "kind": "slice"
+    },
+    {
+      "id": "merge-1",
+      "name": "End-to-End Verification",
+      "kind": "merge",
+      "span": [
+        1,
+        4
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "phase": 1,
+      "working": "Maps save and load, areas can be created, a room can be drawn, the viewer zooms, and dark mode is generated."
+    },
+    {
+      "phase": 2,
+      "working": "Sidebar entries appear, touch editing and area assignment work, and device taps and gestures behave per domain."
+    },
+    {
+      "phase": 3,
+      "working": "Devices can be dragged onto rooms and cameras show snapshot and live views."
+    },
+    {
+      "phase": 4,
+      "working": "The whole flow works end to end on desktop and phone."
+    }
+  ],
+  "demos": [
+    {
+      "id": "d1",
+      "demo": 1,
+      "name": "Save and load a floor map",
+      "lane_id": "slice-1",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Maps persist inside Home Assistant, so nothing lives in YAML or outside HA.",
+      "demo_line": "Call the integration API to save a map with an image and regions, then read it back.",
+      "observable": "Using a websocket client against a test HA, upload a PNG, save a map, restart HA, and read the map back unchanged.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "$ ha-ws floormap/save_map {name:'Home', regions:[...]}\n-> {id:'home', image:'/api/floormap/img/home.png'}\n$ ha-ws floormap/get_map {id:'home'}\n-> identical JSON, image served 200"
+      },
+      "acceptance_criteria": [
+        "Map JSON, image and dark-image override survive an HA restart.",
+        "Image is served by an authenticated HA endpoint.",
+        "Invalid or overlapping regions are rejected with an error."
+      ],
+      "actions": [
+        {
+          "id": "d1-a1",
+          "summary": "Save a map with image and two regions through the websocket API and assert the response",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d1-a2",
+          "summary": "Restart the test HA instance and assert get_map returns identical JSON and the image returns 200",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d2",
+      "demo": 6,
+      "name": "Map appears in the sidebar",
+      "lane_id": "slice-1",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Saved maps show up in the left navigation without editing dashboards.",
+      "demo_line": "Save a map with Show in sidebar enabled and see it in HA's left navigation.",
+      "observable": "In the HA UI, save a map named Home with sidebar enabled and open the new Home entry in the left navigation; delete the map and watch the entry disappear.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Left nav: Overview | Map | Home (mdi:floor-plan) | Settings\nClick Home -> floormap viewer loads\nDelete map -> entry removed without restart"
+      },
+      "acceptance_criteria": [
+        "One sidebar panel per saved map, with a chosen title and icon.",
+        "Panels are restored after HA restart.",
+        "Deleting a map removes its panel."
+      ],
+      "actions": [
+        {
+          "id": "d2-a1",
+          "summary": "Save a map with sidebar enabled and see the new entry appear in the left navigation",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d2-a2",
+          "summary": "Delete the map and watch the sidebar entry disappear",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "human_steps": [
+        {
+          "id": "d2-h1",
+          "kind": "manual-action",
+          "when": "if-needed",
+          "summary": "Restart Home Assistant if the sidebar panel does not register without a restart",
+          "reason": "Agents cannot restart the user's HA.",
+          "owner": "Dale"
+        }
+      ]
+    },
+    {
+      "id": "d3",
+      "demo": 2,
+      "name": "List areas, create areas, list devices",
+      "lane_id": "slice-1",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Setup can use real HA areas and create new ones, so rooms stay in sync with HA.",
+      "demo_line": "Create an area through the API and list the devices and entities assigned to any area.",
+      "observable": "Call floormap/create_area for Piano Room and floormap/area_devices for an existing area, and compare against the HA area, device and entity registries.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "-> area_id 'piano_room' now present in the area registry\n-> area_devices(master_bedroom): light.master_bedroom_light, fan.d24sf, switch.bed_lights"
+      },
+      "acceptance_criteria": [
+        "A new area appears in HA Settings > Areas.",
+        "Entities are listed whether assigned to the area directly or via their device.",
+        "Hidden and disabled entities are excluded."
+      ],
+      "actions": [
+        {
+          "id": "d3-a1",
+          "summary": "Create an area through the API and assert it exists in the area registry",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d3-a2",
+          "summary": "List entities for an area and assert they match the registries, including via-device assignment",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "human_steps": [
+        {
+          "id": "d3-h1",
+          "kind": "approval",
+          "when": "before",
+          "summary": "Approve creating a test area in a real Home Assistant instance",
+          "reason": "Creating an area changes the user's HA registry.",
+          "owner": "Dale"
+        },
+        {
+          "id": "d3-h2",
+          "kind": "decision",
+          "when": "if-needed",
+          "summary": "Decide how to treat entities whose area is overridden away from their device's area",
+          "reason": "Arises only if the area listing shows entities with an override.",
+          "owner": "Dale"
+        }
+      ]
+    },
+    {
+      "id": "d4",
+      "demo": 3,
+      "name": "Upload plan and draw a room (mouse)",
+      "lane_id": "slice-2",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The core of setup: drop in your plan and mark a room in seconds.",
+      "demo_line": "Upload a floor plan image and click-drag a rectangle over a room.",
+      "observable": "In the setup editor, choose a floor plan PNG, then click and drag over the master bedroom and see a resizable highlighted rectangle.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Editor: image loaded 2000x1300\nDrag (120,80)->(560,400) => region r1 (6%,6%,28%,25%)\nHandles at all 4 corners, rect shows on the image"
+      },
+      "acceptance_criteria": [
+        "Regions are stored as percentages of the image, independent of display size.",
+        "Dragging off the image clamps to the image edge.",
+        "Rectangles can be moved, resized and deleted."
+      ],
+      "actions": [
+        {
+          "id": "d4-a1",
+          "summary": "Upload a floor plan image in the setup editor and see it displayed",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d4-a2",
+          "summary": "Click and drag over a room and look at the highlighted, resizable rectangle",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d5",
+      "demo": 7,
+      "name": "Touch drawing with adjustable corners",
+      "lane_id": "slice-2",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Setup works on a phone or tablet, not only on a desktop.",
+      "demo_line": "On a touch device, tap to create a square and drag its corner handles to fit the room.",
+      "observable": "On a phone viewport, tap the image to get a default square and drag each corner handle to fit; try to overlap another region and watch it get blocked.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Tap -> default 15% square at touch point, 4 corner handles\nDrag a corner -> rect resizes\nOverlap with r1 -> rejected with 'Rooms can't overlap'"
+      },
+      "acceptance_criteria": [
+        "Corner handles are at least 44px touch targets.",
+        "Overlapping a region is blocked on both mouse and touch.",
+        "Page scroll and pinch-zoom don't fight the editor."
+      ],
+      "actions": [
+        {
+          "id": "d5-a1",
+          "summary": "On a phone-sized touch viewport, tap to create a square and drag its corners to fit a room",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d5-a2",
+          "summary": "Try to overlap an existing region and look at the rejection message",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui",
+            "message"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d6",
+      "demo": 8,
+      "name": "Assign a room to an HA area",
+      "lane_id": "slice-2",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Each drawn room becomes a real HA area, with no duplicate setup.",
+      "demo_line": "Pick an existing HA area for a region, or add a new area on the spot.",
+      "observable": "Select a region, choose Living Room from the area dropdown, then draw another region and use Add new area to create Piano Room.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Region r1 -> area: Living Room\nRegion r2 -> + Add new area 'Piano Room' (created in HA)\nEach area can be assigned to at most one region"
+      },
+      "acceptance_criteria": [
+        "Already-assigned areas are marked or disabled in the dropdown.",
+        "New areas created in the editor show in HA Settings > Areas.",
+        "A region's label defaults to the area name."
+      ],
+      "actions": [
+        {
+          "id": "d6-a1",
+          "summary": "Select a region and pick an existing HA area from the dropdown",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d6-a2",
+          "summary": "Add a new area from the dropdown and look at it appearing in the HA areas list",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d7",
+      "demo": 10,
+      "name": "Drag devices onto the room",
+      "lane_id": "slice-2",
+      "phase": 3,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Place each light, fan or lock exactly where it is in the real room.",
+      "demo_line": "Drag devices from the room's tray onto the map, move them, and remove them.",
+      "observable": "Open a region's device tray, drag the Master Bedroom Light onto the plan, then reposition it and remove another.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Tray: Master Bedroom Light, Fan, Bed Lights\nDrop -> device icon at (23%,20%)\nIcons can only be placed inside their own room's region"
+      },
+      "acceptance_criteria": [
+        "Only devices of the selected area appear in the tray.",
+        "Positions are stored as percentages of the image.",
+        "Icons stay inside their own region."
+      ],
+      "actions": [
+        {
+          "id": "d7-a1",
+          "summary": "Drag a device from the area tray onto the plan and see the icon at the dropped spot",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d7-a2",
+          "summary": "Reposition and remove a placed device and look at the plan update",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d8",
+      "demo": 4,
+      "name": "Floor plan view and zoom into a room",
+      "lane_id": "slice-3",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "One glance at the whole house, then focus on the room you care about.",
+      "demo_line": "Open a map, click or touch a room, and watch the view zoom to it.",
+      "observable": "Using a fixture map, open the viewer, click the Master Bedroom region, watch the animated zoom, then use the back control to return.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Whole map: rooms clickable, hover highlight\nClick Master Bedroom -> zoom/pan animation\nBack -> whole map restored"
+      },
+      "acceptance_criteria": [
+        "Clicking or touching a region zooms to fit it.",
+        "A back control (and browser back) returns to the whole map.",
+        "Layout works on phone and desktop."
+      ],
+      "actions": [
+        {
+          "id": "d8-a1",
+          "summary": "Open the viewer, click a room and watch it zoom in",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui",
+            "display"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d8-a2",
+          "summary": "Use the back control and look at the whole map restored",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d9",
+      "demo": 9,
+      "name": "Tap toggles, double-tap opens more-info",
+      "lane_id": "slice-3",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Everyday control is one tap, with full device controls one gesture away.",
+      "demo_line": "Tap a light to toggle; double-tap, right-click or long-press to open HA's device dialog.",
+      "observable": "In a zoomed room, tap a light and watch the state change, then double-tap, right-click and long-press it to open HA's more-info dialog.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Tap light.bar -> on/off\nDouble-tap fan.d24sf -> native more-info\nRight-click / long-press -> same dialog\nSensor tap -> more-info"
+      },
+      "acceptance_criteria": [
+        "light, switch, lock, fan and input_boolean toggle on tap.",
+        "Climate, media_player and sensors open more-info on tap.",
+        "Behaviours are fixed per domain, with no per-device overrides."
+      ],
+      "actions": [
+        {
+          "id": "d9-a1",
+          "summary": "In a zoomed room, tap a light and watch its icon change state",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d9-a2",
+          "summary": "Double-tap, right-click and long-press a fan and see HA's device dialog",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d10",
+      "demo": 11,
+      "name": "Camera snapshot and live view",
+      "lane_id": "slice-3",
+      "phase": 3,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Cameras show a quick snapshot on tap and a live feed when you want it.",
+      "demo_line": "Tap a camera for a snapshot popup, double-tap for the live stream.",
+      "observable": "Tap the camera icon and see a snapshot popup, then double-tap to open the live stream.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Tap camera.front_door -> snapshot popup\nDouble-tap -> live stream view"
+      },
+      "acceptance_criteria": [
+        "Snapshot uses the HA camera proxy.",
+        "Live view uses HA's stream.",
+        "Popups can be dismissed with tap outside or Esc."
+      ],
+      "actions": [
+        {
+          "id": "d10-a1",
+          "summary": "Tap a camera icon and look at the snapshot popup",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui",
+            "display"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d10-a2",
+          "summary": "Double-tap it and look at the live stream",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui",
+            "display"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "human_steps": [
+        {
+          "id": "d10-h1",
+          "kind": "manual-action",
+          "when": "if-needed",
+          "summary": "Enable a camera stream integration in HA if the test camera has no live stream",
+          "reason": "Streaming must be configured in HA by the owner.",
+          "owner": "Dale"
+        }
+      ]
+    },
+    {
+      "id": "d11",
+      "demo": 5,
+      "name": "Dark mode from one image",
+      "lane_id": "slice-3",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The map matches your theme without maintaining a second image.",
+      "demo_line": "Switch HA to dark theme and see an auto-generated dark plan, tune it, or upload an override.",
+      "observable": "Switch the HA theme to dark and view the map: the plan is inverted and tinted. Adjust the slider, then upload a custom dark image and see it replace the generated one.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Light theme -> original image\nDark theme -> generated (invert + hue-rotate)\nTuning slider adjusts the result\nCustom dark image overrides generation"
+      },
+      "acceptance_criteria": [
+        "Dark version is generated from the single uploaded image.",
+        "A tuning slider changes the dark rendering.",
+        "An optional uploaded dark image takes priority."
+      ],
+      "actions": [
+        {
+          "id": "d11-a1",
+          "summary": "Switch HA to the dark theme and look at the generated dark plan",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui",
+            "display"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d11-a2",
+          "summary": "Adjust the tuning slider and upload an override dark image and look at the result",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ]
+    },
+    {
+      "id": "d12",
+      "demo": 12,
+      "name": "Set up a house and use it end to end",
+      "lane_id": "merge-1",
+      "phase": 4,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The whole promise: upload a plan, set up rooms in minutes, then run the house from it.",
+      "demo_line": "From an empty install: upload a plan, draw rooms, assign areas, place devices, save to the sidebar, and control devices.",
+      "observable": "On a fresh HA, run the full flow and check the map in the sidebar on both desktop and phone, in light and dark themes.",
+      "sample_output": {
+        "heading": "Expected result",
+        "body": "Upload -> draw 3 rooms -> assign areas -> place 6 devices -> Save to sidebar\nOpen from sidebar -> zoom into room -> toggle a light, open fan dialog, view camera"
+      },
+      "acceptance_criteria": [
+        "The full flow works with no YAML and no restarts.",
+        "Works on desktop and phone, in light and dark.",
+        "A reload of HA keeps all data."
+      ],
+      "actions": [
+        {
+          "id": "d12-a1",
+          "summary": "Run the full setup and everyday-use flow on a fresh HA and look at each step",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d12-a2",
+          "summary": "Reload HA and confirm the map, sidebar entry and device positions persist",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "human_steps": [
+        {
+          "id": "d12-h1",
+          "kind": "manual-action",
+          "when": "before",
+          "summary": "Install ha-floormap through HACS on the real Home Assistant and add the integration",
+          "reason": "Agents cannot install into the user's HA or use HACS's UI.",
+          "owner": "Dale"
+        },
+        {
+          "id": "d12-h2",
+          "kind": "acceptance",
+          "when": "before",
+          "summary": "Accept the end-to-end result on the real house before release",
+          "reason": "A person judges whether the map matches the home.",
+          "owner": "Dale"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "d1",
+      "to": "d2",
+      "label": "Saved maps",
+      "intent": "Sidebar panels are created from saved map records."
+    },
+    {
+      "from": "d4",
+      "to": "d5",
+      "label": "Editor canvas",
+      "intent": "Touch interaction extends the working canvas and region model from Demo 4."
+    },
+    {
+      "from": "d4",
+      "to": "d6",
+      "label": "Drawn regions",
+      "intent": "Area assignment attaches to regions drawn in Demo 4."
+    },
+    {
+      "from": "d6",
+      "to": "d7",
+      "label": "Assigned area",
+      "intent": "The device tray lists devices of the area assigned in Demo 6."
+    },
+    {
+      "from": "d8",
+      "to": "d9",
+      "label": "Zoomed room",
+      "intent": "Device icons are interacted with inside the zoomed room from Demo 8."
+    },
+    {
+      "from": "d9",
+      "to": "d10",
+      "label": "Gesture handling",
+      "intent": "Camera behaviour builds on the tap and double-tap gesture engine from Demo 9."
+    },
+    {
+      "from": "d2",
+      "to": "d12",
+      "label": "Sidebar panel",
+      "intent": "The end-to-end run opens the map from the sidebar."
+    },
+    {
+      "from": "d3",
+      "to": "d12",
+      "label": "Areas and devices",
+      "intent": "Setup depends on area creation and device lists working."
+    },
+    {
+      "from": "d5",
+      "to": "d12",
+      "label": "Touch-ready editor",
+      "intent": "The end-to-end flow includes the finished editor."
+    },
+    {
+      "from": "d7",
+      "to": "d12",
+      "label": "Placed devices",
+      "intent": "Placed devices are what the viewer shows."
+    },
+    {
+      "from": "d10",
+      "to": "d12",
+      "label": "Complete viewer",
+      "intent": "The final run exercises all device gestures."
+    },
+    {
+      "from": "d11",
+      "to": "d12",
+      "label": "Themes",
+      "intent": "The final run checks light and dark."
+    }
+  ],
+  "shared_contract": [
+    {
+      "name": "floormap_map",
+      "kind": "schema",
+      "value_or_signature": "{id,name,image,dark_image?,dark_tune,sidebar:{show,title,icon},regions:[{id,area_id,label,rect:{x,y,w,h}}],devices:[{entity_id,region_id,x,y}]} (all coords are % of image)",
+      "owner_slice": "slice-1",
+      "consumers": [
+        "slice-1",
+        "slice-2",
+        "slice-3",
+        "merge-1"
+      ]
+    },
+    {
+      "name": "floormap websocket API",
+      "kind": "api",
+      "value_or_signature": "floormap/list_maps | get_map | save_map | delete_map | upload_image | list_areas | create_area | area_devices",
+      "owner_slice": "slice-1",
+      "consumers": [
+        "slice-2",
+        "slice-3",
+        "merge-1"
+      ]
+    },
+    {
+      "name": "domain_behavior",
+      "kind": "config",
+      "value_or_signature": "toggle: light,switch,lock,fan,input_boolean | snapshot/live: camera | more-info: everything else; double-tap, right-click and long-press open more-info for all",
+      "owner_slice": "slice-3",
+      "consumers": [
+        "slice-3",
+        "merge-1"
+      ]
+    }
+  ],
+  "upfront_decisions": [
+    {
+      "id": "packaging",
+      "question": "Should ha-floormap ship as a HACS integration with a sidebar panel per map, or as a frontend-only card?",
+      "status": "answered",
+      "answer": "HACS integration with one sidebar panel per saved map and storage inside HA.",
+      "owner": "Dale",
+      "applies_to": [
+        "d1",
+        "d2"
+      ]
+    },
+    {
+      "id": "room-view",
+      "question": "Should the zoomed room view include a device list beside the map?",
+      "status": "answered",
+      "answer": "No. The zoomed room shows tappable device icons on the map only.",
+      "owner": "Dale",
+      "applies_to": [
+        "d8",
+        "d9"
+      ]
+    },
+    {
+      "id": "dark-mode",
+      "question": "How is the dark version of the plan produced?",
+      "status": "answered",
+      "answer": "Generated from the single uploaded image with a tuning slider, with an optional custom dark image override.",
+      "owner": "Dale",
+      "applies_to": [
+        "d11"
+      ]
+    },
+    {
+      "id": "gestures",
+      "question": "Can users override tap and hold behaviour per device?",
+      "status": "answered",
+      "answer": "No. Behaviour is fixed per domain.",
+      "owner": "Dale",
+      "applies_to": [
+        "d9",
+        "d10"
+      ]
+    },
+    {
+      "id": "min-ha",
+      "question": "What is the minimum Home Assistant version to support?",
+      "why_needed": "It sets which frontend and registry APIs the integration can rely on, and must be settled before building.",
+      "options": [
+        "Current stable only",
+        "Current stable and the previous 6 months"
+      ],
+      "owner": "Dale",
+      "status": "answered",
+      "applies_to": [
+        "d1",
+        "d3"
+      ],
+      "answer": "Current stable Home Assistant only."
+    },
+    {
+      "id": "edit-permission",
+      "question": "Who may create and edit maps: HA admins only, or any user?",
+      "why_needed": "It decides whether the API and setup editor enforce an admin check.",
+      "options": [
+        "Admins only",
+        "Any logged-in user"
+      ],
+      "owner": "Dale",
+      "status": "answered",
+      "applies_to": [
+        "d1",
+        "d4",
+        "d6"
+      ],
+      "answer": "HA admins only."
+    }
+  ],
+  "closure": {
+    "title": "ha-floormap is ready to publish to HACS",
+    "owner": "Dale",
+    "criteria": [
+      "The repository passes the automated checks and the HACS validation action.",
+      "A real home map was set up and used from the sidebar on desktop and phone."
+    ],
+    "check": {
+      "summary": "Run the test suite and HACS validation and assert all pass with exit code 0",
+      "driver": "harness-driven",
+      "execution": "DETERMINISTIC",
+      "surfaces": [
+        "api"
+      ]
+    },
+    "confirm": {
+      "summary": "Open the map on the real Home Assistant and confirm it is ready to publish",
+      "driver": "human-driven",
+      "execution": "INTERACTIVE",
+      "surfaces": [
+        "ui"
+      ]
+    }
+  }
+}
