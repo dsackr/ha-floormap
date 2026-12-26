@@ -491,3 +491,84 @@ export function snapOpen(movers, obstacles, dx, dy, aspect = 1) {
   }
   return { dx: best[0], dy: best[1], moved: true };
 }
+
+// ---------- doors ----------
+// A door is {x, y, w, swing: "in"|"out", hinge: 0|1}: x/y is its centre (percent), w its width in
+// "height units" (1 = 1% of the plan's height, so it is the same on screen in both directions).
+// Doors are always re-projected onto the nearest wall, so they follow when walls change.
+export const DOOR_W = 3.4; // ~3 ft on a typical room; floor plans draw doors at a fixed width
+export function nearestWall(pts, x, y, aspect = 1) {
+  let best = null;
+  pts.forEach((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    const A = [p[0] * aspect, p[1]], B = [q[0] * aspect, q[1]], P = [x * aspect, y];
+    const dx = B[0] - A[0], dy = B[1] - A[1], l2 = dx * dx + dy * dy;
+    const t = l2 ? clamp(((P[0] - A[0]) * dx + (P[1] - A[1]) * dy) / l2, 0, 1) : 0;
+    const dist = Math.hypot(P[0] - (A[0] + t * dx), P[1] - (A[1] + t * dy));
+    if (!best || dist < best.dist) best = { edge: i, t, dist, len: Math.sqrt(l2), A, B };
+  });
+  return best;
+}
+// Snap a point to the nearest wall so the whole door fits on it.
+export function placeDoor(pts, x, y, aspect = 1, w = DOOR_W) {
+  const nw = nearestWall(pts, x, y, aspect);
+  const wEff = Math.min(w, nw.len * 0.8), half = wEff / 2;
+  const tt = nw.len ? clamp(nw.t * nw.len, half, nw.len - half) / nw.len : 0;
+  const p = pts[nw.edge], q = pts[(nw.edge + 1) % pts.length];
+  return { x: p[0] + (q[0] - p[0]) * tt, y: p[1] + (q[1] - p[1]) * tt, w: wEff };
+}
+// Drawing instructions (all in aspect-corrected units: X = x * aspect, Y = y).
+export function doorShapes(pts, door, aspect = 1) {
+  const nw = nearestWall(pts, door.x, door.y, aspect);
+  if (!nw || nw.len < 1e-6 || nw.dist > 4) return null;
+  const u = [(nw.B[0] - nw.A[0]) / nw.len, (nw.B[1] - nw.A[1]) / nw.len];
+  const w = Math.min(door.w || DOOR_W, nw.len * 0.8), half = w / 2;
+  const tt = clamp(nw.t * nw.len, half, nw.len - half);
+  const c = [nw.A[0] + u[0] * tt, nw.A[1] + u[1] * tt];
+  const P1 = [c[0] - u[0] * half, c[1] - u[1] * half], P2 = [c[0] + u[0] * half, c[1] + u[1] * half];
+  let n = [-u[1], u[0]];
+  if (!pointInPoly((c[0] + n[0] * 0.3) / aspect, c[1] + n[1] * 0.3, pts)) n = [-n[0], -n[1]]; // n now points into the room
+  const s = door.swing === "out" ? -1 : 1;
+  const H = door.hinge ? P2 : P1, J = door.hinge ? P1 : P2;
+  const L = [H[0] + n[0] * s * w, H[1] + n[1] * s * w];
+  const sweep = (L[0] - H[0]) * (J[1] - H[1]) - (L[1] - H[1]) * (J[0] - H[0]) > 0 ? 1 : 0;
+  return { gap: [P1, P2], hinge: H, tip: L, jamb: J, r: w, sweep, center: c, edge: nw.edge };
+}
+export const translateDoors = (doors = [], dx, dy) => doors.map((d) => ({ ...d, x: d.x + dx, y: d.y + dy }));
+
+// ---------- scale (feet) ----------
+// The plan is `planFt` feet wide. Distances are measured in "height units" (1% of the plan's height),
+// so one foot is `unitsPerFt` of them in either direction.
+export const DEFAULT_PLAN_FT = 80;
+export const unitsPerFt = (aspect, planFt = DEFAULT_PLAN_FT) => (100 * aspect) / (planFt || DEFAULT_PLAN_FT);
+export const snapHalf = (ft) => Math.round(ft * 2) / 2;
+export const fmtFt = (ft) => `${snapHalf(ft)}'`;
+// Room size in feet (bounding box).
+export function roomFt(pts, aspect, planFt) {
+  const b = bbox(pts), u = unitsPerFt(aspect, planFt);
+  return { w: (b.w * aspect) / u, h: b.h / u };
+}
+// While dragging a wall: lock the room's length along the wall's axis to half-foot steps.
+// `k` is the axis the wall moves along (1 = y, 0 = x). Returns the adjusted displacement.
+export function snapWallMove(orig, i, dd, k, aspect, planFt) {
+  const u = unitsPerFt(aspect, planFt), f = k === 1 ? 1 : aspect;
+  const vals = orig.map((p) => p[k]), lo = Math.min(...vals), hi = Math.max(...vals), c0 = orig[i][k];
+  const nc = c0 + dd, ft = (a) => (a * f) / u, back = (e) => (e * u) / f;
+  let c;
+  if (Math.abs(c0 - lo) < 1e-6) c = hi - back(snapHalf(ft(hi - nc)));
+  else if (Math.abs(c0 - hi) < 1e-6) c = lo + back(snapHalf(ft(nc - lo)));
+  else c = lo + back(snapHalf(ft(nc - lo)));
+  return c - c0;
+}
+// Rubber-band rectangle with each side locked to half feet.
+export function snapDragRect(p0, p, aspect, planFt) {
+  const u = unitsPerFt(aspect, planFt);
+  const sx = p.x >= p0.x ? 1 : -1, sy = p.y >= p0.y ? 1 : -1;
+  const w = (snapHalf((Math.abs(p.x - p0.x) * aspect) / u) * u) / aspect, h = snapHalf(Math.abs(p.y - p0.y) / u) * u;
+  return rectFromPoints(p0.x, p0.y, p0.x + sx * w, p0.y + sy * h);
+}
+// A 10 ft square (or any size) centred on a point.
+export function squareFt(cx, cy, aspect, planFt, ft = 10) {
+  const u = unitsPerFt(aspect, planFt);
+  return clampRect({ x: cx - (ft * u) / aspect / 2, y: cy - (ft * u) / 2, w: (ft * u) / aspect, h: ft * u });
+}

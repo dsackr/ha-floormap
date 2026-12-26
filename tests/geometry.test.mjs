@@ -139,3 +139,59 @@ test("hidden walls survive splitting a wall, and shared walls hide on both rooms
   setWallHidden(regs, "b", 3, false);
   assert.equal(hiddenEdges(regs[0].points, regs[0].hidden_walls).size, 0);
 });
+
+import { placeDoor, doorShapes, nearestWall, DOOR_W } from "../custom_components/floormap/frontend/geometry.js";
+test("doors snap to a wall, stay fully on it, and swing into the room", () => {
+  const room = sq(10, 10, 40, 40);
+  const d = placeDoor(room, 30, 8, 1); // above the top wall
+  assert.ok(Math.abs(d.y - 10) < 1e-9 && Math.abs(d.x - 30) < 1e-9 && d.w === DOOR_W);
+  const edge = placeDoor(room, 10.5, 8, 1); // near the corner: pushed along so the door fits
+  assert.ok(edge.x >= 10 + DOOR_W / 2 - 1e-9);
+  const sh = doorShapes(room, { ...d, swing: "in", hinge: 0 }, 1);
+  assert.ok(sh.tip[1] > 10, "inward swing goes down into the room");
+  const out = doorShapes(room, { ...d, swing: "out", hinge: 0 }, 1);
+  assert.ok(out.tip[1] < 10, "outward swing goes up");
+  const h1 = doorShapes(room, { ...d, swing: "in", hinge: 1 }, 1);
+  assert.ok(h1.hinge[0] > sh.hinge[0]);
+  assert.equal(nearestWall(room, 30, 49, 1).edge, 2);
+  const asp = doorShapes(room, { ...d, swing: "in", hinge: 0 }, 2); // wide plan: still a true quarter circle
+  assert.ok(Math.abs(Math.hypot(asp.tip[0] - asp.hinge[0], asp.tip[1] - asp.hinge[1]) - asp.r) < 1e-9);
+});
+
+import { rectPoints, unitsPerFt, roomFt, snapWallMove, snapDragRect, squareFt } from "../custom_components/floormap/frontend/geometry.js";
+test("scale: a default room is 10 x 10 ft and walls lock to half feet", () => {
+  const asp = 1.2, plan = 80;
+  const sqr = squareFt(50, 50, asp, plan);
+  const ft = roomFt(rectPoints(sqr), asp, plan);
+  assert.ok(Math.abs(ft.w - 10) < 1e-9 && Math.abs(ft.h - 10) < 1e-9);
+  const room = rectPoints(sqr), u = unitsPerFt(asp, plan);
+  // bottom wall (edge 2) is horizontal; drag it down by about 1.3 ft -> room becomes 11.5 or 11 ft tall? 11.3 -> 11.5
+  const dd = snapWallMove(room, 2, 1.3 * u, 1, asp, plan);
+  assert.ok(Math.abs(roomFt(room.map((p, i) => (i === 2 || i === 3 ? [p[0], p[1] + dd] : p)), asp, plan).h - 11.5) < 1e-9);
+  // right wall (edge 1) is vertical; drag left 0.6 ft -> 9.4 -> 9.5 wide
+  const dx = snapWallMove(room, 1, -0.6 * u / asp, 0, asp, plan);
+  assert.ok(Math.abs(roomFt(room.map((p, i) => (i === 1 || i === 2 ? [p[0] + dx, p[1]] : p)), asp, plan).w - 9.5) < 1e-9);
+  const r = snapDragRect({ x: 10, y: 10 }, { x: 10 + 12.3 * u / asp, y: 10 + 14.8 * u }, asp, plan);
+  const f2 = roomFt(rectPoints(r), asp, plan);
+  assert.ok(Math.abs(f2.w - 12.5) < 1e-9 && Math.abs(f2.h - 15) < 1e-9);
+});
+
+import { pointInPoly } from "../custom_components/floormap/frontend/geometry.js";
+import { FIXTURES, TEMPLATES, instantiateTemplate, fixtureSvg } from "../custom_components/floormap/frontend/furniture.js";
+test("templates: sizes are right and every fixture sits inside its room", () => {
+  const asp = 1.2, plan = 80;
+  for (const t of TEMPLATES) {
+    const inst = instantiateTemplate(t, 10, 10, asp, plan);
+    const ft = roomFt(inst.points, asp, plan);
+    assert.ok(Math.abs(ft.w - t.w) < 1e-9 && Math.abs(ft.h - t.h) < 1e-9, t.id);
+    for (const f of inst.fixtures) {
+      assert.ok(FIXTURES[f.type], f.type);
+      assert.ok(pointInPoly(f.x, f.y, inst.points), `${t.id} ${f.type} inside`);
+      assert.ok(fixtureSvg(f, asp, unitsPerFt(asp, plan)).includes("<g"));
+    }
+    for (const d of inst.doors) assert.ok(doorShapes(inst.points, d, asp), `${t.id} door sits on a wall`);
+  }
+  const bath = TEMPLATES.find((t) => t.id === "halfbath");
+  assert.deepEqual([bath.w, bath.h], [5, 6]);
+  assert.deepEqual(bath.fixtures.map((f) => f.type), ["toilet", "sink"]);
+});

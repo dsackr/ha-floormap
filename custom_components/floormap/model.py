@@ -8,6 +8,10 @@ _SLUG = re.compile(r"^[a-z0-9_]{1,64}$")
 _ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _IMAGE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp|gif)$")
 EPS = 1e-6
+FIXTURE_TYPES = {
+    "toilet", "sink", "ksink", "tub", "shower", "range", "fridge", "cabinet",
+    "island", "bed", "nightstand", "table", "sofa", "washer",
+}
 
 
 class MapError(ValueError):
@@ -200,6 +204,36 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
             if any(not isinstance(pt, (list, tuple)) or len(pt) != 2 for pt in seg):
                 raise MapError("hidden walls must be [[x, y], [x, y]] pairs")
             hidden.append([[_num(pt[0], "wall x"), _num(pt[1], "wall y")] for pt in seg])
+        fixtures: list[dict] = []
+        for fx in raw.get("fixtures") or []:
+            if not isinstance(fx, dict) or len(fixtures) >= 200 or fx.get("type") not in FIXTURE_TYPES:
+                raise MapError("unknown fixture")
+            rot = int(_num(fx.get("rot", 0), "fixture rotation", 0, 359)) % 360
+            if rot not in (0, 90, 180, 270):
+                raise MapError("fixtures rotate in 90 degree steps")
+            fixtures.append(
+                {
+                    "type": fx["type"],
+                    "x": _num(fx.get("x"), "fixture x"),
+                    "y": _num(fx.get("y"), "fixture y"),
+                    "w": _num(fx.get("w", 2), "fixture width", 0.5, 60),
+                    "h": _num(fx.get("h", 2), "fixture depth", 0.5, 60),
+                    "rot": rot,
+                }
+            )
+        doors: list[dict] = []
+        for dr in raw.get("doors") or []:
+            if not isinstance(dr, dict) or len(doors) >= 50:
+                raise MapError("a door needs a position, width and swing")
+            doors.append(
+                {
+                    "x": _num(dr.get("x"), "door x"),
+                    "y": _num(dr.get("y"), "door y"),
+                    "w": _num(dr.get("w", 4), "door width", 0.5, 60),
+                    "swing": "out" if dr.get("swing") == "out" else "in",
+                    "hinge": 1 if dr.get("hinge") in (1, "1", True) else 0,
+                }
+            )
         area_id = raw.get("area_id") or None
         if area_id is not None:
             area_id = str(area_id)
@@ -217,6 +251,8 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
                 "rect": rect,
                 "points": points,
                 "hidden_walls": hidden,
+                "doors": doors,
+                "fixtures": fixtures,
             }
         )
 
@@ -245,6 +281,7 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
         "alt_image": alt,
         "dark_tune": tune,
         "show_rooms": bool(data.get("show_rooms", False)),
+        "plan_width_ft": _num(data.get("plan_width_ft", 80), "plan width (ft)", 10, 2000),
         "aspect": aspect,
         "sidebar": sidebar,
         "regions": regions,

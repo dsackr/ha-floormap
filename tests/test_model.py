@@ -139,3 +139,36 @@ def test_hidden_walls_roundtrip_and_validation():
     d["regions"][0]["hidden_walls"] = [[[0, 0]]]
     with pytest.raises(model.MapError):
         model.validate_map(d)
+
+
+def test_doors_validated_and_normalised():
+    d = base()
+    d["regions"][0]["doors"] = [{"x": 10, "y": 0, "w": 4, "swing": "out", "hinge": 1}, {"x": 20, "y": 0}]
+    out = model.validate_map(d)
+    assert out["regions"][0]["doors"][0] == {"x": 10, "y": 0, "w": 4, "swing": "out", "hinge": 1}
+    assert out["regions"][0]["doors"][1]["swing"] == "in" and out["regions"][0]["doors"][1]["hinge"] == 0
+    assert out["regions"][1]["doors"] == [] and model.validate_map(out) == out
+    d["regions"][0]["doors"] = [{"x": 500, "y": 0}]
+    with pytest.raises(model.MapError):
+        model.validate_map(d)
+
+
+def test_plan_width_default_and_limits():
+    assert model.validate_map(base())["plan_width_ft"] == 80
+    assert model.validate_map(base(plan_width_ft=64.5))["plan_width_ft"] == 64.5
+    with pytest.raises(model.MapError):
+        model.validate_map(base(plan_width_ft=2))
+
+
+def test_fixtures_validated():
+    d = base()
+    d["regions"][0]["fixtures"] = [{"type": "toilet", "x": 5, "y": 5, "w": 1.5, "h": 2.3, "rot": 180}]
+    out = model.validate_map(d)
+    assert out["regions"][0]["fixtures"][0]["rot"] == 180 and out["regions"][1]["fixtures"] == []
+    assert model.validate_map(out) == out
+    d["regions"][0]["fixtures"] = [{"type": "ufo", "x": 1, "y": 1}]
+    with pytest.raises(model.MapError):
+        model.validate_map(d)
+    d["regions"][0]["fixtures"] = [{"type": "sink", "x": 1, "y": 1, "rot": 45}]
+    with pytest.raises(model.MapError):
+        model.validate_map(d)
