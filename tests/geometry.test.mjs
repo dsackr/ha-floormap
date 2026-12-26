@@ -113,3 +113,29 @@ test("layoutRooms packs rooms without overlap inside the canvas", () => {
     });
   }
 });
+
+import { snapOpen, hiddenEdges, setWallHidden, pruneWalls, polysOverlap as _po } from "../custom_components/floormap/frontend/geometry.js";
+const sq = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+test("snapOpen leaves a free drop alone and pushes an overlapping one to the nearest gap", () => {
+  const obs = [sq(40, 40, 20, 20)];
+  const free = snapOpen([sq(0, 0, 10, 10)], obs, 5, 5, 1);
+  assert.equal(free.dx, 5);
+  const s = snapOpen([sq(0, 0, 10, 10)], obs, 38, 41, 1); // lands overlapping from the left
+  assert.ok(s && !_po(sq(s.dx, s.dy, 10, 10), obs[0]));
+  assert.ok(Math.abs(s.dx - 30) < 0.2, `x ${s.dx}`); // flush against the left wall of the obstacle
+});
+test("snapOpen keeps a group on the plan", () => {
+  const s = snapOpen([sq(0, 0, 10, 10), sq(10, 0, 10, 10)], [sq(40, 0, 10, 10)], 85, 0, 1);
+  assert.ok(s.dx <= 80 + 1e-6);
+});
+test("hidden walls survive splitting a wall, and shared walls hide on both rooms", () => {
+  const regs = [{ id: "a", points: sq(0, 0, 10, 10) }, { id: "b", points: sq(10, 0, 10, 10) }];
+  setWallHidden(regs, "a", 1, true); // a's right wall = b's left wall
+  assert.deepEqual([...hiddenEdges(regs[0].points, regs[0].hidden_walls)], [1]);
+  assert.deepEqual([...hiddenEdges(regs[1].points, regs[1].hidden_walls)], [3]);
+  const split = [[0, 0], [10, 0], [10, 3], [10, 10], [0, 10]];
+  assert.deepEqual([...hiddenEdges(split, regs[0].hidden_walls)].sort(), [1, 2]);
+  assert.equal(pruneWalls(sq(50, 50, 5, 5), regs[0].hidden_walls).length, 0);
+  setWallHidden(regs, "b", 3, false);
+  assert.equal(hiddenEdges(regs[0].points, regs[0].hidden_walls).size, 0);
+});

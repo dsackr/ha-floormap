@@ -193,6 +193,13 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
             raise MapError("regions must be at least 1% wide and tall")
         if rect["x"] + rect["w"] > 100 + EPS or rect["y"] + rect["h"] > 100 + EPS:
             raise MapError("region extends past the image")
+        hidden: list[list[list[float]]] = []
+        for seg in raw.get("hidden_walls") or []:
+            if not isinstance(seg, (list, tuple)) or len(seg) != 2 or len(hidden) >= 200:
+                raise MapError("hidden walls must be [[x, y], [x, y]] pairs")
+            if any(not isinstance(pt, (list, tuple)) or len(pt) != 2 for pt in seg):
+                raise MapError("hidden walls must be [[x, y], [x, y]] pairs")
+            hidden.append([[_num(pt[0], "wall x"), _num(pt[1], "wall y")] for pt in seg])
         area_id = raw.get("area_id") or None
         if area_id is not None:
             area_id = str(area_id)
@@ -209,6 +216,7 @@ def validate_map(data: dict, map_id: str | None = None) -> dict:
                 "label": str(raw.get("label") or "")[:64],
                 "rect": rect,
                 "points": points,
+                "hidden_walls": hidden,
             }
         )
 

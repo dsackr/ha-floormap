@@ -397,3 +397,97 @@ export function layoutRooms(weights, aspect = 1.5, gap = 1.5) {
   }
   return out;
 }
+
+// ---------- walls that are drawn but can be hidden ----------
+// A hidden wall is stored as a coordinate segment, not an edge index, so it
+// survives adding/removing corners. The room boundary itself never changes.
+const WALL_TOL = 0.08;
+function distToSeg(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2, 0, 1) : 0;
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+function parallel(a, b, c, d) {
+  const u = [b[0] - a[0], b[1] - a[1]], v = [d[0] - c[0], d[1] - c[1]];
+  return Math.abs(u[0] * v[1] - u[1] * v[0]) <= 1e-3 * Math.hypot(...u) * Math.hypot(...v) + 1e-9;
+}
+// Same wall: parallel, and one's midpoint lies on the other.
+function sameWall(a, b, c, d) {
+  return parallel(a, b, c, d) && (distToSeg(mid(a, b), c, d) < WALL_TOL || distToSeg(mid(c, d), a, b) < WALL_TOL);
+}
+export function hiddenEdges(pts, segs = []) {
+  const out = new Set();
+  pts.forEach((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    if (segs.some((s) => sameWall(p, q, s[0], s[1]))) out.add(i);
+  });
+  return out;
+}
+export const pruneWalls = (pts, segs = []) => segs.filter((s) => hiddenEdges(pts, [s]).size > 0);
+export function translateWalls(segs = [], dx, dy) {
+  return segs.map((s) => s.map((p) => [p[0] + dx, p[1] + dy]));
+}
+function setEdgeHidden(reg, j, hide) {
+  const pts = regionPoints(reg), segs = reg.hidden_walls || [];
+  const before = hiddenEdges(pts, segs), p = pts[j], q = pts[(j + 1) % pts.length];
+  if (hide) { if (!before.has(j)) reg.hidden_walls = [...segs, [[p[0], p[1]], [q[0], q[1]]]]; return; }
+  const keep = segs.filter((s) => !sameWall(p, q, s[0], s[1]));
+  for (const k of before) {
+    if (k === j || hiddenEdges(pts, keep).has(k)) continue;
+    const a = pts[k], b = pts[(k + 1) % pts.length];
+    keep.push([[a[0], a[1]], [b[0], b[1]]]);
+  }
+  reg.hidden_walls = keep;
+}
+// Hide/show one wall of a room, and the same wall of any neighbour that shares it.
+export function setWallHidden(regions, regionId, edge, hide) {
+  const reg = regions.find((r) => r.id === regionId);
+  const pts = regionPoints(reg), p = pts[edge], q = pts[(edge + 1) % pts.length];
+  setEdgeHidden(reg, edge, hide);
+  for (const r of regions) {
+    if (r === reg) continue;
+    const rp = regionPoints(r);
+    rp.forEach((a, j) => { if (sameWall(p, q, a, rp[(j + 1) % rp.length])) setEdgeHidden(r, j, hide); });
+  }
+}
+
+// ---------- dropping a room (or group) on top of others ----------
+// Nearest offset to (dx, dy) at which the moved rooms overlap nothing and stay on the plan.
+export function snapOpen(movers, obstacles, dx, dy, aspect = 1) {
+  const all = movers.flat(), b = bbox(all);
+  const lo = [-b.x, -b.y], hi = [100 - b.x - b.w, 100 - b.y - b.h];
+  const move = (pts, ox, oy) => pts.map((p) => [p[0] + ox, p[1] + oy]);
+  const open = (ox, oy) => ox >= lo[0] - 1e-9 && ox <= hi[0] + 1e-9 && oy >= lo[1] - 1e-9 && oy <= hi[1] + 1e-9
+    && !movers.some((m) => { const t = move(m, ox, oy); return obstacles.some((o) => polysOverlap(t, o)); });
+  const tx = clamp(dx, lo[0], hi[0]), ty = clamp(dy, lo[1], hi[1]);
+  if (open(tx, ty)) return { dx: tx, dy: ty, moved: tx !== dx || ty !== dy };
+  const step = 0.25;
+  let best = null, bestD = Infinity, limit = Infinity;
+  for (let k = 1; k <= 400 && k <= limit; k += 1) {
+    const r = k * step;
+    for (let i = -k; i <= k; i += 1) {
+      const cand = Math.abs(i) === k ? Array.from({ length: 2 * k + 1 }, (_, j) => [i, j - k]) : [[i, -k], [i, k]];
+      for (const [a, c] of cand) {
+        const ox = tx + a * step, oy = ty + c * step;
+        if (!open(ox, oy)) continue;
+        const dd = Math.hypot((ox - tx) * aspect, oy - ty);
+        if (dd < bestD) { bestD = dd; best = [ox, oy]; if (limit === Infinity) limit = Math.ceil(k * 1.5) + 1; }
+      }
+    }
+    void r;
+  }
+  if (!best) return null;
+  // Slide back toward the drop point until just touching.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const axis of [0, 1]) {
+      const goal = axis === 0 ? tx : ty;
+      for (let n = 0; n < 600 && Math.abs(best[axis] - goal) > 1e-9; n += 1) {
+        const nx = best.slice(); nx[axis] += Math.sign(goal - best[axis]) * Math.min(0.05, Math.abs(goal - best[axis]));
+        if (!open(nx[0], nx[1])) break;
+        best = nx;
+      }
+    }
+  }
+  return { dx: best[0], dy: best[1], moved: true };
+}

@@ -127,3 +127,15 @@ def test_device_must_be_inside_polygon():
 def test_show_rooms_flag_round_trips():
     assert model.validate_map(base())["show_rooms"] is False
     assert model.validate_map(base(show_rooms=True))["show_rooms"] is True
+
+
+def test_hidden_walls_roundtrip_and_validation():
+    d = base()
+    d["regions"][0]["hidden_walls"] = [[[0, 0], [50, 0]]]
+    out = model.validate_map(d)
+    assert out["regions"][0]["hidden_walls"] == [[[0, 0], [50, 0]]]
+    assert out["regions"][1]["hidden_walls"] == []
+    assert model.validate_map(out) == out
+    d["regions"][0]["hidden_walls"] = [[[0, 0]]]
+    with pytest.raises(model.MapError):
+        model.validate_map(d)

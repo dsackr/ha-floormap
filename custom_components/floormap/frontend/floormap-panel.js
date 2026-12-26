@@ -1,6 +1,6 @@
 import {
   actionFor, anyOverlap, anyOverlapPoly, bbox, centroid, clamp, clampRect, darkFilter, defaultSquare, domainOf,
-  gridPlacePoly, isOn, layoutRooms, isSimple, mergeStraight, moveWall, pointInPoly, rectFromPoints, rectPoints, regionPoints,
+  gridPlacePoly, hiddenEdges, pruneWalls, setWallHidden, snapOpen, translateWalls, isOn, layoutRooms, isSimple, mergeStraight, moveWall, pointInPoly, rectFromPoints, rectPoints, regionPoints,
   slidable, slideCorner, snapInside, splitWall, tidyWalls, wallAxis,
   toggleService, zoomTransform,
 } from "./geometry.js";
@@ -29,7 +29,8 @@ button.btn:disabled{opacity:.5;cursor:default}
 .stage{position:relative;width:min(100%,calc((100vh - 170px)*var(--asp,1)));margin:0 auto;overflow:hidden;background:var(--card-background-color);border-radius:12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .plane{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;transition:transform .45s ease}
 .outlines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.outlines polygon{fill:var(--card-background-color,#fff);fill-opacity:1;stroke:var(--primary-text-color,#333);stroke-opacity:.8;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.outlines polygon{fill:var(--card-background-color,#fff);stroke:none}
+.outlines path{fill:none;stroke:var(--primary-text-color,#333);stroke-opacity:.8;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:square;stroke-linejoin:round}
 .plane img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none}
 .region{position:absolute;cursor:pointer;transition:background .2s}
 .region:hover{background:rgba(3,169,244,.08)}
@@ -78,7 +79,11 @@ button.btn:disabled{opacity:.5;cursor:default}
 .chip{padding:6px 10px;border-radius:16px;background:var(--secondary-background-color);font-size:13px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .ghost{position:fixed;z-index:100;pointer-events:none;transform:translate(-50%,-50%);padding:6px 10px;border-radius:16px;background:var(--primary-color);color:#fff;font-size:13px}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--error-color,#db4437);color:#fff;padding:10px 16px;border-radius:8px;z-index:200}
-.x{position:absolute;top:-8px;right:-8px;width:18px;height:18px;border-radius:50%;background:var(--error-color,#db4437);color:#fff;font-size:12px;line-height:18px;text-align:center;cursor:pointer}
+.dev.picked{outline:3px solid var(--accent-color,#ff9800);outline-offset:-2px;border-radius:50%;background:rgba(255,152,0,.18)}
+.dev.other{pointer-events:none;opacity:.55}
+.rect line.hit{stroke:transparent;stroke-width:14;vector-effect:non-scaling-stroke;pointer-events:stroke;cursor:context-menu}
+.rect line.vis{stroke:var(--primary-text-color,#333);stroke-opacity:.55;stroke-width:2;stroke-dasharray:5 5;vector-effect:non-scaling-stroke;pointer-events:none}
+.wallmenu{position:absolute;z-index:25;background:var(--card-background-color);border-radius:10px;padding:6px;box-shadow:0 4px 20px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:4px;transform:translate(-50%,8px)}
 
 .stepper{display:flex;align-items:center;gap:6px;margin-bottom:12px;flex-wrap:wrap}
 .step{display:flex;align-items:center;gap:8px;border:none;background:none;color:var(--secondary-text-color);font-size:14px;padding:6px 10px;border-radius:20px;cursor:pointer}
@@ -259,7 +264,16 @@ class FloormapPanel extends HTMLElement {
   // Visible room outlines for floor plans that have no picture of their own.
   _outlinesSvg(m) {
     const polys = m.regions.map((r) => `<polygon points="${regionPoints(r).map((p) => p.join(",")).join(" ")}"></polygon>`).join("");
-    return `<svg class="outlines" viewBox="0 0 100 100" preserveAspectRatio="none">${polys}</svg>`;
+    const walls = m.regions.map((r) => {
+      const pts = regionPoints(r), hid = hiddenEdges(pts, r.hidden_walls || []);
+      const d = pts.map((p, i) => {
+        if (hid.has(i)) return "";
+        const q = pts[(i + 1) % pts.length];
+        return `M${p[0]} ${p[1]}L${q[0]} ${q[1]}`;
+      }).join("");
+      return d ? `<path d="${d}"></path>` : "";
+    }).join("");
+    return `<svg class="outlines" viewBox="0 0 100 100" preserveAspectRatio="none">${polys}${walls}</svg>`;
   }
 
   // Position/shape of a room: its bounding box, clipped to the room's outline.
@@ -445,9 +459,10 @@ class FloormapPanel extends HTMLElement {
     };
     if (this._draft.dark_image && !this._draft.alt_image) this._draft.alt_image = this._draft.dark_image;
     this._draft.image_theme = this._draft.image_theme || "light";
-    for (const r of this._draft.regions) r.points = regionPoints(r).map((p) => [p[0], p[1]]);
+    for (const r of this._draft.regions) { r.points = regionPoints(r).map((p) => [p[0], p[1]]); r.hidden_walls = r.hidden_walls || []; }
     this._isNew = !map;
     this._sel = null; this._pop = null; this._armedArea = null; this._armedDev = null;
+    this._group = new Set(); this._multi = false; this._selDev = null; this._wallMenu = null;
     this._prev = "light";
     this._step = map ? (map.devices?.length ? 3 : 2) : 1;
     this._mode = "edit";
@@ -557,16 +572,17 @@ class FloormapPanel extends HTMLElement {
     const chips = free.length
       ? free.map((a) => `<span class="chip ${a.area_id === this._armedArea ? "armed" : ""}" data-act="armarea" data-id="${esc(a.area_id)}" style="cursor:pointer">${esc(a.name)}</span>`).join("")
       : `<span class="muted">Every Home Assistant area is on the map.</span>`;
-    const rooms = d.regions.map((r) => `<div class="roomrow ${r.id === this._sel ? "sel" : ""}" data-act="selroom" data-id="${esc(r.id)}">
+    const rooms = d.regions.map((r) => `<div class="roomrow ${this._isSel(r.id) ? "sel" : ""}" data-act="selroom" data-id="${esc(r.id)}">
         <span class="dot ${r.area_id ? "ok" : "warn"}"></span><span style="flex:1">${esc(r.label || "Unnamed room")}<span class="muted"> ${r.area_id ? "· " + esc(this._areaName(r.area_id)) : "· no area yet"}</span></span>
-        <button class="icon sm" title="Delete room" data-act="delroom" data-id="${esc(r.id)}">✕</button></div>`).join("");
+        <button class="icon sm" title="Delete this room" data-act="delroom" data-id="${esc(r.id)}">✕</button></div>`).join("");
     return {
-      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.show_rooms && d.regions.length ? "Drag a room to move it, drag the bars on its edges to resize it. Press Next when the layout looks right." : d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square. Select a room to reshape it: drag a wall's bar to move the wall, tap a + to add a corner (then pull part of the wall out), double-click a corner dot to remove it.</span></div>`}${canvas}`,
+      main: `${armed ? `<div class="banner">Draw <strong>${esc(armed)}</strong> on the plan. <button class="link" data-act="disarm">Cancel</button></div>` : `<div class="banner">${d.show_rooms && d.regions.length ? "Drag a room to move it, drag the bars on its edges to resize it. Press Next when the layout looks right." : d.regions.length ? "Keep drawing rooms, or press Next when done." : "Click and drag on the plan to outline a room."} <span class="muted">On a touch screen, tap to drop a square. Select a room to reshape it: drag a wall's bar to move the wall, tap a + to add a corner (then pull part of the wall out), double-click a corner dot to remove it. Drop a room on another and it snaps to the nearest free spot. Shift-click (or use “Select several”) to move rooms together. Right-click (or long-press) a wall to hide its line; the room's boundary stays.</span></div>`}${canvas}`,
       side: `<div class="card"><strong>1. Outline each room</strong>
           <div class="muted">Drag a box around a room. Rooms can't overlap. Pick which Home Assistant area it is right after you draw it.</div></div>
         <div class="card"><strong>Or start from an area</strong><div class="muted">Tap one, then draw its room:</div><div class="tray">${chips}</div>
           <div class="row"><input type="text" id="newAreaTop" placeholder="Create a new area…"><button class="btn secondary" data-act="newareatop">Create</button></div></div>
-        <div class="card"><strong>Rooms (${d.regions.length})</strong>${rooms || `<div class="muted">None yet.</div>`}</div>`,
+        <div class="card"><strong>Rooms (${d.regions.length})</strong>
+          ${d.regions.length > 1 ? `<div class="row"><button class="btn secondary ${this._multi ? "armed" : ""}" data-act="multi">${this._multi ? "✓ Selecting several: tap rooms" : "Select several rooms"}</button></div>${this._group.size > 1 ? `<div class="muted">${this._group.size} rooms selected. Drag any of them to move the group.</div>` : ""}` : ""}${rooms || `<div class="muted">None yet.</div>`}</div>`,
     };
   }
 
@@ -588,9 +604,14 @@ class FloormapPanel extends HTMLElement {
             <div class="row"><button class="btn secondary" data-act="autoplace">Spread these out for me</button></div>` : `<div class="muted">${all.length ? "All devices in this room are placed. 🎉" : "This area has no devices assigned in Home Assistant."}</div>`}`;
     }
     const anyAuto = d.regions.some((r) => r.area_id);
+    const pd = d.devices.find((v) => v.entity_id === this._selDev);
+    const selCard = pd ? `<div class="card"><strong>${esc(this._name(pd.entity_id))}</strong>
+        <div class="muted">Drag it to move it within its room. Removing it only takes it off this map; it stays in the “${esc(this._areaName(reg?.area_id) || "")}” area in Home Assistant.</div>
+        <div class="row"><button class="btn secondary" data-act="rmdev">Remove from map</button></div></div>` : "";
     return {
       main: banner + canvas,
       side: `<div class="card"><strong>Rooms</strong><div class="tray">${tabs}</div></div>
+        ${selCard}
         <div class="card"><strong>Devices</strong>${body}</div>
         ${anyAuto ? `<div class="card"><button class="btn secondary" data-act="autoplaceall">Spread out every room's devices</button><div class="muted" style="margin-top:6px">A quick starting point: nudge the odd ones into place afterwards.</div></div>` : ""}`,
     };
@@ -633,10 +654,10 @@ class FloormapPanel extends HTMLElement {
     const d = this._draft, step = this._step;
     let h = "";
     if (step >= 2) for (const r of d.regions) {
-      const sel = r.id === this._sel;
-      h += `<div class="rect ${sel ? "sel" : ""} ${step === 3 && !sel ? "dim" : ""}" data-rid="${esc(r.id)}" style="${this._boxStyle(r)}"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${this._polyAttr(r)}"></polygon></svg><span class="lbl">${esc(r.label || "Unassigned")}</span></div>`;
+      const sel = step === 3 ? r.id === this._sel : this._isSel(r.id);
+      h += `<div class="rect ${sel ? "sel" : ""} ${step === 3 && !sel ? "dim" : ""}" data-rid="${esc(r.id)}" style="${this._boxStyle(r)}"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${this._polyAttr(r)}"></polygon>${step === 2 && d.show_rooms ? this._wallLines(r) : ""}</svg><span class="lbl">${esc(r.label || "Unassigned")}</span></div>`;
     }
-    if (step === 2 && this._sel) {
+    if (step === 2 && this._sel && this._group.size < 2) {
       const r = d.regions.find((x) => x.id === this._sel);
       if (r) {
         const pts = r.points, n = pts.length;
@@ -653,9 +674,9 @@ class FloormapPanel extends HTMLElement {
     if (step >= 3) for (const dv of d.devices) {
       const s = this._hass.states[dv.entity_id];
       const mine = dv.region_id === this._sel;
-      h += `<div class="dev ${s && isOn(s.state) ? "on" : ""}" data-placed="${esc(dv.entity_id)}" style="left:${dv.x}%;top:${dv.y}%;--k:.8;z-index:4" title="${esc(this._name(dv.entity_id))}"><ha-state-icon></ha-state-icon>${mine && step === 3 ? `<span class="x" data-rm="${esc(dv.entity_id)}">×</span>` : ""}</div>`;
+      h += `<div class="dev ${s && isOn(s.state) ? "on" : ""} ${step === 3 && !mine ? "other" : ""} ${dv.entity_id === this._selDev ? "picked" : ""}" data-placed="${esc(dv.entity_id)}" style="left:${dv.x}%;top:${dv.y}%;--k:.8;z-index:4" title="${esc(this._name(dv.entity_id))}"><ha-state-icon></ha-state-icon></div>`;
     }
-    h += this._popoverHtml();
+    h += this._popoverHtml() + this._wallMenuHtml();
     layer.innerHTML = h;
     layer.querySelectorAll("ha-state-icon").forEach((ic) => {
       const eid = ic.parentElement.dataset.placed;
@@ -663,6 +684,43 @@ class FloormapPanel extends HTMLElement {
     });
     this._bindLayer();
     this._bindPopover();
+    this._bindWallMenu();
+  }
+
+  _isSel(id) { return id === this._sel || this._group.has(id); }
+
+  // Clickable wall segments (right-click / long-press) plus a dashed hint where a wall is hidden.
+  _wallLines(r) {
+    const b = bbox(r.points), pts = r.points, hid = hiddenEdges(pts, r.hidden_walls || []);
+    const rel = (p) => [(((p[0] - b.x) / (b.w || 1)) * 100).toFixed(3), (((p[1] - b.y) / (b.h || 1)) * 100).toFixed(3)];
+    return pts.map((p, i) => {
+      const [x1, y1] = rel(p), [x2, y2] = rel(pts[(i + 1) % pts.length]);
+      return `${hid.has(i) ? `<line class="vis" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>` : ""}<line class="hit" data-wall="${i}" data-rid="${esc(r.id)}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`;
+    }).join("");
+  }
+  _wallMenuHtml() {
+    const m = this._wallMenu;
+    if (!m || this._step !== 2) return "";
+    const reg = this._draft.regions.find((x) => x.id === m.rid);
+    if (!reg) return "";
+    const hid = hiddenEdges(reg.points, reg.hidden_walls || []).has(m.edge);
+    return `<div class="wallmenu" id="wallmenu" style="left:${m.x}%;top:${m.y}%"><button class="btn secondary" data-wall-act="${hid ? "show" : "hide"}">${hid ? "Show this wall" : "Remove this wall"}</button><div class="muted" style="max-width:200px">${hid ? "" : "Only the line goes away; the room's boundary stays."}</div></div>`;
+  }
+  _bindWallMenu() {
+    const root = this.shadowRoot, menu = root.getElementById("wallmenu");
+    if (!menu) return;
+    menu.addEventListener("pointerdown", (e) => e.stopPropagation());
+    menu.querySelector("button").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const m = this._wallMenu, hide = e.currentTarget.dataset.wallAct === "hide";
+      setWallHidden(this._draft.regions, m.rid, m.edge, hide);
+      this._wallMenu = null; this._decorateEditor();
+    });
+  }
+  _openWallMenu(ev, line) {
+    const p = this._pct(ev);
+    this._wallMenu = { rid: line.dataset.rid, edge: Number(line.dataset.wall), x: p.x, y: p.y };
+    this._decorateEditor();
   }
 
   _boxStyle(r) {
@@ -724,8 +782,10 @@ class FloormapPanel extends HTMLElement {
         case "clearalt": d.alt_image = null; this._render(); break;
         case "armarea": this._armedArea = this._armedArea === data.id ? null : data.id; this._render(); break;
         case "disarm": this._armedArea = null; this._render(); break;
-        case "selroom": this._sel = data.id; this._armedDev = null; if (this._step === 3) await this._loadDevices(); this._render(); break;
-        case "delroom": this._removeRegion(data.id); break;
+        case "selroom": this._sel = data.id; this._group = new Set(); this._selDev = null; this._armedDev = null; if (this._step === 3) await this._loadDevices(); this._render(); break;
+        case "delroom": if (confirm("Delete this room from the map? Its placed devices come off the map too (they stay in the HA area).")) this._removeRegion(data.id); break;
+        case "multi": this._multi = !this._multi; if (!this._multi && this._group.size < 2) this._group = new Set(); this._render(); break;
+        case "rmdev": d.devices = d.devices.filter((v) => v.entity_id !== this._selDev); this._selDev = null; this._render(); break;
         case "newareatop": {
           const name = $("newAreaTop").value.trim();
           if (!name) return;
@@ -880,21 +940,20 @@ class FloormapPanel extends HTMLElement {
     const step = this._step;
     if (!canvas || !this._draft.image || step < 2 || step > 3) return;
     const d = this._draft;
-    layer.querySelectorAll("[data-rm]").forEach((x) => x.addEventListener("pointerdown", (ev) => {
-      ev.stopPropagation(); d.devices = d.devices.filter((v) => v.entity_id !== x.dataset.rm); this._render();
-    }));
     layer.querySelectorAll("[data-placed]").forEach((el) => el.addEventListener("pointerdown", (ev) => {
-      if (ev.target.dataset.rm || step !== 3) return;
+      if (step !== 3 || ev.button) return;
       const dv = d.devices.find((v) => v.entity_id === el.dataset.placed);
       const region = d.regions.find((r) => r.id === dv.region_id);
+      if (region.id !== this._sel) return; // only the selected room's devices can be moved
       ev.stopPropagation(); ev.preventDefault();
-      // Grabbing a device from another room selects that room too.
-      const switched = region.id !== this._sel;
-      if (switched) this._sel = region.id;
+      const x0 = dv.x, y0 = dv.y;
       this._track(ev, (p) => {
-        [dv.x, dv.y] = snapInside(p.x, p.y, region.points);
+        [dv.x, dv.y] = snapInside(p.x, p.y, region.points); // a device can never leave its own room
         el.style.left = dv.x + "%"; el.style.top = dv.y + "%";
-      }, async () => { if (switched) await this._loadDevices(); this._render(); });
+      }, () => {
+        if (Math.hypot(dv.x - x0, dv.y - y0) < 0.3) { dv.x = x0; dv.y = y0; this._selDev = this._selDev === dv.entity_id ? null : dv.entity_id; }
+        this._render();
+      });
     }));
     if (step === 3) {
       layer.querySelectorAll(".rect").forEach((box) => box.addEventListener("pointerdown", (ev) => {
@@ -906,7 +965,7 @@ class FloormapPanel extends HTMLElement {
           d.devices.push({ entity_id: this._armedDev, region_id: reg.id, x: p.x, y: p.y });
           this._armedDev = null; this._render(); return;
         }
-        this._sel = reg.id; this._armedDev = null;
+        this._sel = reg.id; this._armedDev = null; this._selDev = null; this._group = new Set();
         this._loadDevices().then(() => this._render());
       }));
       return;
@@ -963,26 +1022,68 @@ class FloormapPanel extends HTMLElement {
       }, () => this._render());
     }));
     layer.querySelectorAll(".rect").forEach((box) => box.addEventListener("pointerdown", (ev) => {
-      if (ev.target.closest(".handle")) return;
+      if (ev.target.closest(".handle") || ev.target.closest("#wallmenu")) return;
+      if (ev.button) return; // right-click is for the wall menu
       ev.stopPropagation();
+      const hadMenu = !!this._wallMenu; this._wallMenu = null;
       const reg = d.regions.find((r) => r.id === box.dataset.rid);
-      if (this._sel !== reg.id) { this._sel = reg.id; this._pop = reg.area_id ? null : reg.id; this._decorateEditor(); }  // select, and let the same gesture drag it
+      const wall = ev.target.closest?.("line.hit");
+      if (wall && ev.pointerType === "touch") { // long-press a wall on a touch screen
+        const lp = setTimeout(() => this._openWallMenu(ev, wall), 550);
+        const stop = () => { clearTimeout(lp); window.removeEventListener("pointerup", stop); window.removeEventListener("pointermove", mv); };
+        const x0 = ev.clientX, y0 = ev.clientY, mv = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 8) stop(); };
+        window.addEventListener("pointerup", stop); window.addEventListener("pointermove", mv);
+      }
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey || this._multi) {
+        ev.preventDefault();
+        const g = new Set(this._group); if (this._sel) g.add(this._sel);
+        if (g.has(reg.id)) g.delete(reg.id); else g.add(reg.id);
+        this._group = g;
+        if (!g.has(this._sel)) this._sel = [...g][0] || null;
+        this._pop = null; this._render(); return;
+      }
+      const inGroup = this._group.size > 1 && this._group.has(reg.id);
+      if (!inGroup && this._sel !== reg.id) { this._group = new Set(); this._sel = reg.id; this._pop = reg.area_id ? null : reg.id; this._decorateEditor(); }  // select, and let the same gesture drag it
+      else if (hadMenu) this._decorateEditor();
       ev.preventDefault();
-      const start = this._pct(ev), orig = reg.points.map((q) => [q[0], q[1]]), ob = bbox(orig);
+      const movers = inGroup ? d.regions.filter((r) => this._group.has(r.id)) : [reg];
+      const ids = new Set(movers.map((m) => m.id));
+      const origPts = movers.map((m) => m.points.map((q) => [q[0], q[1]]));
+      const origWalls = movers.map((m) => (m.hidden_walls || []).map((sg) => sg.map((q) => [q[0], q[1]])));
+      const origDev = d.devices.filter((v) => ids.has(v.region_id)).map((v) => [v, v.x, v.y]);
+      const others = d.regions.filter((r) => !ids.has(r.id));
+      const obstacles = others.map((r) => regionPoints(r));
+      const gb = bbox(origPts.flat()), start = this._pct(ev);
+      let off = [0, 0];
+      const apply = (ox, oy) => {
+        movers.forEach((m, i) => {
+          m.points = origPts[i].map((q) => [q[0] + ox, q[1] + oy]);
+          m.hidden_walls = translateWalls(origWalls[i], ox, oy);
+          this._syncPoly(m);
+        });
+        origDev.forEach(([v, x, y]) => { v.x = x + ox; v.y = y + oy; });
+      };
       this._track(ev, (p) => {
-        const box = layer.querySelector(`.rect[data-rid="${reg.id}"]`);
-        const dx = clamp(p.x - start.x, -ob.x, 100 - ob.x - ob.w), dy = clamp(p.y - start.y, -ob.y, 100 - ob.y - ob.h);
-        const next = orig.map((q) => [q[0] + dx, q[1] + dy]);
-        if (anyOverlapPoly(next, d.regions, reg.id)) { box.classList.add("bad"); return; }
-        box.classList.remove("bad");
-        const mx = next[0][0] - reg.points[0][0], my = next[0][1] - reg.points[0][1];
-        reg.points = next; this._syncPoly(reg);
-        d.devices.filter((v) => v.region_id === reg.id).forEach((v) => { v.x += mx; v.y += my; });
-      }, () => this._render());
+        const ox = clamp(p.x - start.x, -gb.x, 100 - gb.x - gb.w), oy = clamp(p.y - start.y, -gb.y, 100 - gb.y - gb.h);
+        off = [ox, oy]; apply(ox, oy);
+        // Overlapping while dragging is allowed; the red tint says it will snap to the nearest free spot on drop.
+        const hit = movers.some((m) => anyOverlapPoly(m.points, others, null));
+        movers.forEach((m) => layer.querySelector(`.rect[data-rid="${m.id}"]`)?.classList.toggle("bad", hit));
+      }, () => {
+        if (Math.hypot(off[0], off[1]) > 0) {
+          const snap = snapOpen(origPts, obstacles, off[0], off[1], d.aspect);
+          if (snap) apply(snap.dx, snap.dy);
+          else { apply(0, 0); this._say("There's no free space for that"); }
+        }
+        movers.forEach((m) => { m.rect = bbox(m.points); });
+        this._render();
+      });
     }));
+    layer.querySelectorAll("line.hit").forEach((ln) => ln.addEventListener("contextmenu", (ev) => { ev.preventDefault(); ev.stopPropagation(); this._openWallMenu(ev, ln); }));
     // Draw a new room on empty space (mouse drag, or touch tap / drag).
     canvas.onpointerdown = (ev) => {
-      if (ev.target.closest(".rect") || ev.target.closest("#pop")) return;
+      if (ev.target.closest(".rect") || ev.target.closest("#pop") || ev.target.closest("#wallmenu")) return;
+      if (this._wallMenu) { this._wallMenu = null; this._decorateEditor(); }
       ev.preventDefault();
       const p0 = this._pct(ev), touch = ev.pointerType === "touch";
       const ghost = document.createElement("div");
@@ -996,7 +1097,7 @@ class FloormapPanel extends HTMLElement {
         ghost.remove();
         let rect = cur && cur.w >= 2 && cur.h >= 2 ? cur : null;
         if (!rect && touch) rect = defaultSquare(p0.x, p0.y, d.aspect);
-        if (!rect) { this._sel = null; this._pop = null; this._render(); return; }
+        if (!rect) { this._sel = null; this._group = new Set(); this._pop = null; this._selDev = null; this._render(); return; }
         if (anyOverlap(rect, d.regions)) { this._say("Rooms can't overlap"); this._render(); return; }
         const id = `r${Date.now().toString(36)}`;
         d.regions.push({ id, area_id: null, label: "", rect, points: rectPoints(rect) });
@@ -1063,7 +1164,7 @@ class FloormapPanel extends HTMLElement {
       ...(d.id ? { id: d.id } : {}),
       name: d.name.trim(), image: d.image, image_theme: d.image_theme, alt_image: d.alt_image, dark_tune: d.dark_tune, show_rooms: !!d.show_rooms, aspect: d.aspect,
       sidebar: { show: d.sidebar.show, title: d.sidebar.title || d.name.trim(), icon: d.sidebar.icon || "mdi:floor-plan" },
-      regions: d.regions.map((r) => ({ id: r.id, area_id: r.area_id, label: r.label || "", rect: bbox(r.points), points: r.points })),
+      regions: d.regions.map((r) => ({ id: r.id, area_id: r.area_id, label: r.label || "", rect: bbox(r.points), points: r.points, hidden_walls: pruneWalls(r.points, r.hidden_walls || []) })),
       devices: d.devices,
     };
     try {
