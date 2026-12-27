@@ -36,7 +36,7 @@ button.btn:disabled{opacity:.5;cursor:default}
 .region{position:absolute;cursor:pointer;transition:background .2s}
 .region:hover{background:rgba(3,169,244,.08)}
 .region.active{pointer-events:none;background:transparent}
-.region .lbl{display:none;position:absolute;left:var(--lx,50%);top:var(--ly,50%);transform:translate(-50%,-50%);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--secondary-text-color);opacity:.8;pointer-events:none;white-space:nowrap}
+.region .lbl{display:none;position:absolute;left:var(--lx,50%);top:var(--ly,50%);transform:translate(-50%,-50%);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--secondary-text-color);opacity:.8;pointer-events:none;white-space:normal;text-align:center;width:max-content;max-width:90%;overflow-wrap:anywhere;line-height:1.2}
 .stage.rooms .region .lbl{display:block}
 .dev{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;display:flex;align-items:center;justify-content:center;background:none;color:var(--state-icon-color,#44739e);filter:drop-shadow(0 0 2px rgba(255,255,255,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.35));cursor:pointer;touch-action:manipulation;transform:scale(var(--k,1));transition:transform .45s ease;--mdc-icon-size:26px}
 .dev.on{color:var(--state-light-on-color,var(--amber-color,#ffc107))}
